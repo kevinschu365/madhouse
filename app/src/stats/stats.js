@@ -4,7 +4,7 @@
 import { derive } from '../game/match.js';
 import { missionCounts } from './progress.js'; // gegenseitiger Import, wird erst beim Aufruf gebraucht
 import { tournamentChampions } from '../core/tournament.js';
-import { isGuestId } from '../core/settings.js';
+import { isGuestId, getSettings } from '../core/settings.js';
 
 /** Kennzahlen eines Spielers aus seinen Wurfzeilen (nur X01). */
 export function playerStats(rows) {
@@ -576,6 +576,97 @@ export function playDayStart(ts) {
 export const playDayNo = (ts) => Math.round(playDayStart(ts) / 86400000);
 const weekNo = (ts) => Math.round(weekStart(ts) / WEEK); // fortlaufende Wochennummer (Sommerzeit egal durch Runden)
 
+// ---------- Serien-Schutz (Joker) ----------
+// Jede Wochen-Medaille (alle Wochenaufgaben erledigt) bringt einen Joker, höchstens JOKER_MAX auf Vorrat.
+// Ist der Serien-Schutz an (Einstellung, Standard aus), überbrückt je ein Joker einen ausgelassenen Spieltag
+// (Tages-Serie) bzw. eine ausgelassene Woche (Wochen-Serie). Die Lücke zählt nicht mit, die Serie reißt aber nicht.
+// Reichen die Joker nicht für die ganze Lücke, reißt die Serie und es wird nichts verbraucht.
+// Alles wird aus den gespeicherten Spielen berechnet; gespeichert sind nur die Zeiträume, in denen der Schutz an war.
+export const JOKER_MAX = 2;
+
+/**
+ * Joker-Konto. medalTimes: Zeitpunkte der Wochen-Medaillen. periods: [[von, bis|null], …] Schutz an.
+ * Ein ausgelassener Tag/eine Woche ist nur rettbar, wenn der Schutz an war, als er zu Ende ging.
+ */
+export function shieldLedger(medalTimes = [], periods = []) {
+  const earn = medalTimes.slice().sort((a, b) => a - b);
+  let i = 0;
+  let stock = 0;
+  const used = [];
+  const absorb = (t) => { while (i < earn.length && earn[i] < t) { stock = Math.min(JOKER_MAX, stock + 1); i++; } };
+  const isOn = (t) => periods.some(([a, b]) => t >= a && (b == null || t < b));
+  // Ende der k-ten ausgelassenen Einheit nach der zuletzt gespielten (lastTs)
+  const unitEnd = (kind, lastTs, k) => (kind === 'week' ? weekStart(lastTs) + (k + 1) * WEEK : playDayStart(lastTs) + (k + 1) * 86400000);
+  const can = (kind, lastTs, gap, at) => {
+    absorb(at);
+    if (gap <= 0) return true;
+    if (gap > stock) return false;
+    for (let k = 1; k <= gap; k++) if (!isOn(unitEnd(kind, lastTs, k))) return false;
+    return true;
+  };
+  return {
+    get stock() { return stock; },
+    used,
+    /** Vorrat zum Zeitpunkt t (Medaillen davor gutgeschrieben). */
+    stockAt(t) { absorb(t); return stock; },
+    can,
+    /** Lücke von gap Einheiten nach lastTs überbrücken (verbraucht Joker). true = gerettet. */
+    bridge(kind, lastTs, gap, at) {
+      if (!can(kind, lastTs, gap, at)) return false;
+      stock -= gap;
+      used.push({ kind, lastTs, gap, at });
+      return true;
+    },
+  };
+}
+
+/** Joker-Konto nach den Einstellungen: null, solange der Serien-Schutz noch nie an war. */
+export function shieldFor(medalTimes) {
+  const periods = getSettings().streakShieldLog || [];
+  return periods.length ? shieldLedger(medalTimes, periods) : null;
+}
+
+/**
+ * Tages- und Wochen-Serie der Zeit nach mitzählen (Spiele in zeitlicher Reihenfolge melden), optional mit Joker-Konto.
+ * st.day / st.week: { last (Einheit), lastTs, cur, best, savedAt (Zeitpunkt der letzten Rettung in der laufenden Serie) }.
+ */
+export function streakTracker(shield = null) {
+  const unit = { day: playDayNo, week: weekNo };
+  const st = { day: { last: null, lastTs: 0, cur: 0, best: 0, savedAt: null }, week: { last: null, lastTs: 0, cur: 0, best: 0, savedAt: null } };
+  return {
+    st,
+    shield,
+    add(kind, ts) {
+      const x = st[kind];
+      const u = unit[kind](ts);
+      if (x.last != null && u <= x.last) return false;
+      const gap = x.last == null ? -1 : u - x.last - 1;
+      const saved = gap > 0 && !!shield && shield.bridge(kind, x.lastTs, gap, ts);
+      if (gap === 0 || saved) x.cur++;
+      else { x.cur = 1; x.savedAt = null; }
+      if (saved) x.savedAt = ts;
+      x.last = u;
+      x.lastTs = ts;
+      x.best = Math.max(x.best, x.cur);
+      return true;
+    },
+    /**
+     * Stand jetzt: { current, best, played (diese Einheit schon gespielt), pending (Joker hält die Serie gerade, Anzahl), savedAt }.
+     * Ist seit dem letzten Spiel mehr als eine Einheit vergangen, hält ein Joker die Serie vorläufig (wird hier mit verbucht).
+     */
+    now(kind, now = Date.now()) {
+      const x = st[kind];
+      const u = unit[kind](now);
+      const base = { best: x.best, played: x.last === u, pending: 0, savedAt: x.savedAt };
+      if (x.last == null) return { ...base, current: 0 };
+      const gap = u - x.last - 1;
+      if (gap <= 0) return { ...base, current: x.cur };
+      if (shield && shield.bridge(kind, x.lastTs, gap, now)) return { ...base, current: x.cur, pending: gap };
+      return { ...base, current: 0, savedAt: null };
+    },
+  };
+}
+
 /** Leerer Zähler für collect(). */
 function emptyState() {
   return {
@@ -599,8 +690,9 @@ function emptyState() {
  * Wochenaufgaben, Saison und Rückblicke brauchen. onMatch(m, s) nach jedem Match.
  * Rückgabe: Endstand des Zählers.
  */
-export function collect(rows, matches, playerId, onMatch = null) {
+export function collect(rows, matches, playerId, onMatch = null, { shield = null } = {}) {
   const s = emptyState();
+  const streaks = streakTracker(shield); // Tages-/Wochen-Serie, mit Joker nur wenn shield übergeben
   const perDay = new Map();
   const winsVsDay = new Map(); // Tag|Gegner -> Siege
   const champs = matches.some((m) => m.tournament) ? tournamentChampions(matches) : null; // Turniersieger
@@ -623,14 +715,16 @@ export function collect(rows, matches, playerId, onMatch = null) {
       // Wochen-Serie: Wochen mit mindestens einem Spiel ohne Lücke
       const wk = weekNo(m.createdAt);
       if (!s.weeks.has(wk)) {
-        s.weekStreak = s.weeks.has(wk - 1) ? s.weekStreak + 1 : 1;
+        streaks.add('week', m.createdAt);
+        s.weekStreak = streaks.st.week.cur;
         s.weeks.add(wk);
         s.bestWeekStreak = Math.max(s.bestWeekStreak, s.weekStreak);
       }
       // Tages-Serie: Spieltage (ab 5 Uhr früh) in Folge, Trainings zählen mit
       const pd = playDayNo(m.createdAt);
       if (!s.pdays.has(pd)) {
-        s.dayStreak = s.pdays.has(pd - 1) ? s.dayStreak + 1 : 1;
+        streaks.add('day', m.createdAt);
+        s.dayStreak = streaks.st.day.cur;
         s.pdays.add(pd);
         s.bestDayStreak = Math.max(s.bestDayStreak, s.dayStreak);
       }
@@ -795,13 +889,16 @@ export const isGame = (m) => m.players.length > 1;
 export function milestones(rows, matches, playerId, { scope = 'games' } = {}) {
   const reached = {};
   const scoped = scope === 'all' ? matches : matches.filter((m) => (scope === 'training' ? !isGame(m) : isGame(m)));
-  const s = collect(rows, scoped, playerId, (m, st) => {
-    for (const d of MILESTONES) if (!d.mission && !reached[d.id] && d.test(st)) reached[d.id] = m.createdAt;
-  });
-  // Aufgaben-Meilensteine: Zeitpunkt ist das Match, mit dem die Aufgabe erledigt war
+  // Aufgaben-Meilensteine: Zeitpunkt ist das Match, mit dem die Aufgabe erledigt war.
+  // Nebenbei die Zeitpunkte der Wochen-Medaillen (= Joker für den Serien-Schutz).
+  const medalTimes = [];
   const mc = missionCounts(rows, matches, playerId, (ts, c) => {
+    if (c.medals > medalTimes.length) medalTimes.push(ts);
     for (const d of MILESTONES) if (d.mission && !reached[d.id] && d.test(c)) reached[d.id] = ts;
   });
+  const s = collect(rows, scoped, playerId, (m, st) => {
+    for (const d of MILESTONES) if (!d.mission && !reached[d.id] && d.test(st)) reached[d.id] = m.createdAt;
+  }, { shield: shieldFor(medalTimes) });
   // detail: Zusatzangaben für die Detailansicht (Doppel-Sammler: welche Doppel schon getroffen sind)
   return MILESTONES.map((d) => ({
     ...d, at: reached[d.id] || null, progress: d.progress ? d.progress(d.mission ? mc : s) : null,

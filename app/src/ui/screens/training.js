@@ -9,6 +9,7 @@ import { trainingTips } from '../../stats/coach.js';
 import { throwRows } from '../../game/match.js';
 import { BOT_LEVELS, BOT_LEVEL_NAMES, botName, isBotId } from '../../game/bot.js';
 import { JDC_GRADES } from '../../rules/training.js';
+import { planCard } from '../trainingPlanView.js';
 
 const yesNo = [[true, 'Ja'], [false, 'Nein']];
 const DOUBLE_TARGETS = [[20, 'D20'], [16, 'D16'], [8, 'D8'], [18, 'D18'], [10, 'D10'], [12, 'D12'], [4, 'D4'], [25, 'Bullseye'], [0, 'Reihum D1–D20 + Bull'],
@@ -248,6 +249,10 @@ export function render(root, params, nav) {
       ),
       goalCard(),
       tipCard(),
+      planCard({
+        player, playerName: ps.find((p) => p.id === player)?.name, allMatches, allThrows, camera, input, nav, redraw: draw,
+        beforeStart: () => { unlock(); updateSettings({ cameraEnabled: camera, trainingPlayer: player }); },
+      }),
       h('h3', { class: 'cat' }, 'Gegen den Computer'),
       vsCard(),
       cats.map((c) => [h('h3', { class: 'cat' }, c), DRILLS.filter((d) => d.cat === c).map(drillCard)]),

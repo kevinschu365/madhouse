@@ -66,3 +66,33 @@ export function gridPolylines(dims = D, steps = 90) {
   }
   return lines;
 }
+
+/**
+ * Doppel-Trefferbild: vereinfachte Scheibe, bei der nur der (verbreiterte) Doppelring und das Bull zählen.
+ * colorOf(target) -> Füllfarbe, labelOf(target) -> kurzer Text im Feld (z. B. „34“) oder ''.
+ * Jedes Feld trägt data-target ('D16', 'BULL') zum Antippen; selected wird hell umrandet.
+ */
+export function doubleHeatSvg({ colorOf, labelOf = () => '', selected = null } = {}) {
+  const parts = [];
+  const R = 225, r1 = 128, r2 = 188, bull = 42;
+  parts.push(`<circle r="${R}" fill="#000"/>`);
+  parts.push(`<circle r="${r1}" fill="#111" stroke="#222" stroke-width="2"/>`);
+  SEGMENT_ORDER.forEach((seg, i) => {
+    const center = 90 - i * 18;
+    const a0 = center + 9, a1 = center - 9;
+    const t = `D${seg}`;
+    const sel = selected === t;
+    parts.push(`<path class="dhseg" data-target="${t}" d="${arc(r1, r2, a1 + 0.6, a0 - 0.6)}" fill="${colorOf(t)}" stroke="${sel ? '#fff' : '#000'}" stroke-width="${sel ? 6 : 2}"/>`);
+    const cx = (r) => (r * Math.cos(center * Math.PI / 180)).toFixed(1);
+    const cy = (r) => (-r * Math.sin(center * Math.PI / 180)).toFixed(1);
+    parts.push(`<text x="${cx(207)}" y="${cy(207)}" fill="${sel ? '#fff' : '#9ca3af'}" font-size="24" font-weight="800" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif" pointer-events="none">${seg}</text>`);
+    const lab = labelOf(t);
+    if (lab) parts.push(`<text x="${cx(158)}" y="${cy(158)}" fill="#fff" font-size="20" font-weight="700" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif" pointer-events="none">${lab}</text>`);
+  });
+  const selB = selected === 'BULL';
+  parts.push(`<circle class="dhseg" data-target="BULL" r="${bull}" fill="${colorOf('BULL')}" stroke="${selB ? '#fff' : '#000'}" stroke-width="${selB ? 6 : 2}"/>`);
+  const lb = labelOf('BULL');
+  parts.push(`<text y="${lb ? -10 : 0}" fill="#fff" font-size="18" font-weight="800" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif" pointer-events="none">Bull</text>`);
+  if (lb) parts.push(`<text y="14" fill="#fff" font-size="18" font-weight="700" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif" pointer-events="none">${lb}</text>`);
+  return `<svg class="dblheat" viewBox="-${R} -${R} ${2 * R} ${2 * R}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
+}

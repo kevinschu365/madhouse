@@ -8,6 +8,37 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.47.1',
+    date: '14.12.2026',
+    items: [
+      'Statistik › Doppel: Das Trefferbild zählt jetzt standardmäßig nur die Spiele. Neuer Schalter „Training mitzählen“ – an: Doubles-Training und Bob’s 27 kommen dazu. Die App merkt sich die Wahl',
+      'Der Schalter gilt auch für die Doppel-Ziele: Aus = nur Würfe aus Spielen zählen für das Ziel',
+    ],
+  },
+  {
+    version: '1.47.0',
+    date: '14.12.2026',
+    items: [
+      'Menü im Spiel (☰): Statt der langen Liste gibt es jetzt den Knopf „↶ Zurück zu einer Aufnahme …“. Er öffnet die letzten 12 Aufnahmen, neueste oben, je Zeile „Wurf 3 · Kevin · 60“ – über mehrere Legs nach Leg getrennt',
+      'Neu: 🎯 „Fast geschafft“ im Spiel – ist ein Meilenstein nach deiner Aufnahme ganz nah, kommt kurz „Fast geschafft! Noch 2 bis ‚10× 100+‘“ (bei „noch eins“ auch angesagt). Höchstens ein Hinweis je Aufnahme, abschaltbar im Menü (☰)',
+      'Neu: 🧊 Serien-Schutz – jede Wochen-Medaille bringt einen Joker (höchstens 2 auf Vorrat). Lässt du einen Spieltag oder eine Woche aus, rettet ein Joker deine Serie. Nur wenn du ihn einschaltest: Einstellungen › Dieses Handy & Startseite (Standard: aus). Der Vorrat steht neben der Serie',
+      'Neu: 💎 Seltenheit – Meilensteine zeigen, wie viele Spieler auf diesem Handy sie haben („selten · 1/4“), im Detail z. B. „Nur du hast ihn – von 3 Spielern auf diesem Handy“',
+      'Neu: 🎆 Jahresrückblick „Dein Dartjahr“ unter Rekorde (im Dezember und Januar auch auf der Startseite): Karten zum Durchtippen mit Spieltagen, Darts, Average im Vergleich zum Vorjahr, 180ern, höchstem Finish, Lieblingsdoppel, Rivale, aktivstem Monat, längster Serie und Rangaufstieg. Ab 2 Spielern „🏆 Alle“ mit den Besten des Jahres, „📤 Als Bild teilen“ für die WhatsApp-Gruppe',
+      'Neu in der Statistik: Reiter „Doppel“ mit Trefferbild – jedes Doppel und das Bull ist nach deiner Quote eingefärbt (rot = selten, grün = sitzt). Zählt Spiele und jetzt auch Doubles-Training und Bob’s 27; Tipp aufs Feld zeigt Treffer, Versuche und den Verlauf der letzten 30 Tage',
+      'Neu: 🎯 Doppel-Ziele, z. B. „D16 von 25 % auf 35 %“, mit Fortschrittsbalken. Gezählt wird ab dem Setzen, erreicht frühestens nach 20 Versuchen – dann gibt es Konfetti',
+      'Neu: 📋 Trainingspläne (Training › Trainingsplan) – mehrere Übungen zu einer Einheit verketten: „Schnell 15 Min“, „Allrounder“, „Power“, „Doppel-Fokus“, „Checkout“, 🧠 Coach-Plan aus deinen Schwächen und 🎲 Mix (3–5 Übungen aus Scoring, Doppel, Checkout, Treffsicherheit, nie zweimal derselbe Bereich hintereinander)',
+      'Eigenen Plan zusammenstellen, sortieren und speichern. Am Ende jeder Übung „▶ Weiter: Übung 2 von 4“, zum Schluss eine Zusammenfassung mit Ergebnis je Übung, Rekord-Vergleich und Dauer. Eine unterbrochene Einheit kann man später fortsetzen',
+    ],
+  },
+  {
+    version: '1.46.2',
+    date: '14.12.2026',
+    items: [
+      'Menü im Spiel (☰) › „Zurück bis zu einer Aufnahme“: Jede Aufnahme zeigt jetzt, der wievielte Wurf des Spielers im Leg es war – z. B. „Wurf 3 · Kevin: 60“. So findet man die richtige Aufnahme schneller',
+      'Reicht die Liste über ein Leg hinaus, steht zusätzlich die Leg-Nummer davor („Leg 2 · Wurf 1 · Anna: 45“). Auch die Rückfrage vor dem Zurücknehmen nennt den Wurf',
+    ],
+  },
+  {
     version: '1.46.1',
     date: '14.12.2026',
     items: [

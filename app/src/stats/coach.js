@@ -78,13 +78,44 @@ export function trainingTips(rows, matches, playerId) {
   // 5) Länger nicht trainiert oder noch zu wenig Daten -> Komplett-Test als Standortbestimmung
   const lastTraining = trainings.reduce((a, m) => Math.max(a, m.createdAt), 0);
   if (!tips.length || Date.now() - lastTraining > 14 * DAY) {
+    const days = Math.floor((Date.now() - lastTraining) / DAY);
     tips.push({
       id: 'jdc', icon: '🧭', weight: tips.length ? 0.3 : 1, minutes: 15,
       title: lastTraining ? 'Wo stehst du gerade?' : 'Erste Standortbestimmung',
-      text: `${lastTraining ? `Dein letztes Training ist ${Math.floor((Date.now() - lastTraining) / DAY)} Tage her. ` : ''}Der JDC-Test prüft Treffsicherheit und Doppel in etwa 15 Minuten.`,
+      text: `${lastTraining && days >= 2 ? `Dein letztes Training ist ${days} Tage her. ` : ''}Der JDC-Test prüft Treffsicherheit und Doppel in etwa 15 Minuten.`,
       mode: 'jdc', options: {},
     });
   }
 
   return tips.sort((a, b) => b.weight - a.weight).slice(0, 3);
+}
+
+/**
+ * Coach-Plan: eine Einheit aus den eigenen Schwächen. Die Vorschläge oben bilden den Kern (wichtigster zuerst),
+ * Scoring zum Einwerfen kommt an den Anfang, fehlende Bereiche werden aufgefüllt, damit es gemischt bleibt.
+ * Rückgabe: { id: 'coach', icon, name, text, steps: [{ mode, options, cat, min }] }
+ */
+export function coachPlan(rows, matches, playerId, count = 4) {
+  const CAT = { double: 'doubles', checkout: 'checkout', first9: 'scoring', scoring: 'scoring', triples: 'accuracy', jdc: 'test' };
+  const tips = trainingTips(rows, matches, playerId);
+  const steps = tips.map((t) => ({ mode: t.mode, options: { ...t.options }, cat: CAT[t.id] || 'accuracy', min: t.minutes }));
+  const has = (cat) => steps.some((s) => s.cat === cat);
+  // Auffüllen: Scoring, Doppel, Checkout, Treffsicherheit – was noch fehlt
+  const fill = [
+    ['scoring', { mode: 'score', options: { rounds: 10 }, min: 5 }],
+    ['doubles', { mode: 'doubles', options: { target: 0, darts: 30 }, min: 10 }],
+    ['checkout', { mode: 'randomco', options: { limit: 6, max: 100, attempts: 10 }, min: 8 }],
+    ['accuracy', { mode: 'atc', options: { variant: 'triple', bull: false }, min: 8 }],
+  ];
+  for (const [cat, s] of fill) {
+    if (steps.length >= count) break;
+    if (!has(cat)) steps.push({ ...s, cat });
+  }
+  // Komplett-Test nur, wenn er der einzige Vorschlag war (Standortbestimmung) – dann ans Ende
+  steps.sort((a, b) => (a.cat === 'scoring' ? -1 : 0) - (b.cat === 'scoring' ? -1 : 0) || (a.cat === 'test') - (b.cat === 'test'));
+  return {
+    id: 'coach', icon: '🧠', name: 'Coach-Plan',
+    text: tips.length ? `Aus deinen Daten: ${tips.map((t) => t.title).join(', ')}` : 'Aus deinen Daten zusammengestellt',
+    steps: steps.slice(0, count),
+  };
 }

@@ -4,7 +4,8 @@ import { h } from '../dom.js';
 import { personalPodiums, allPlayersPodiums, trainingRecords, recordHistory, opponentRecords, nearMisses, RECORD_DEFS, MEDALS } from '../../stats/stats.js';
 import { getMode } from '../../rules/index.js';
 import { crownHolder, seasonOf, rivalries } from '../../stats/progress.js';
-import { showMonthRecap, MONTHS } from '../recapSheet.js';
+import { showMonthRecap, showYearRecap, MONTHS } from '../recapSheet.js';
+import { recapYears } from '../../stats/yearRecap.js';
 import { showMatchDetail } from '../matchDetail.js';
 import { loadStatsData, pickDefault, playerPicker, date, sec, topbar } from '../statsData.js';
 
@@ -128,6 +129,15 @@ export function render(root, params, nav) {
             h('td', { class: `num ${r.wins > r.losses ? 'accent' : ''}` }, `${r.wins} : ${r.losses}`),
             h('td', { class: 'dim', style: { fontSize: '13px' } }, r.streak >= 2 ? `🔥 ${r.streak} Siege in Folge` : r.streak <= -2 ? `${-r.streak} Niederlagen in Folge` : '')))));
         }
+      }
+
+      // Jahresrückblick „Dein Dartjahr“ (Jahr wählbar)
+      const years = recapYears(realMatches);
+      if (years.length) {
+        const ysel = h('select', {}, years.map((y) => h('option', { value: y }, `Dartjahr ${y}`)));
+        body.appendChild(sec('🎆 Jahresrückblick'));
+        body.appendChild(h('div', { class: 'grid2', style: { alignItems: 'center' } }, ysel,
+          h('button', { class: 'btn', onclick: () => showYearRecap(+ysel.value) }, 'Anzeigen')));
       }
 
       // Monatsrückblick

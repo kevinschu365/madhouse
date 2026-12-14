@@ -3,9 +3,9 @@
 // Alles wird aus den gespeicherten Spielen berechnet (auch rückwirkend) – nichts Neues zu speichern
 // außer der Vitrine (welche Abzeichen jemand zeigen will).
 
-import { collect, weekStart, milestones, pointsOfList, playerStats, MILESTONES, playDayStart, playDayNo } from './stats.js'; // gegenseitiger Import: stats.js nutzt missionCounts erst beim Aufruf
+import { collect, weekStart, milestones, pointsOfList, playerStats, MILESTONES, playDayStart, playDayNo, shieldFor, streakTracker, JOKER_MAX } from './stats.js'; // gegenseitiger Import: stats.js nutzt missionCounts erst beim Aufruf
 import { lsGet, lsSet } from '../core/storage.js';
-import { isGuestId } from '../core/settings.js';
+import { isGuestId, getSettings } from '../core/settings.js';
 
 const DAY = 86400000;
 
@@ -333,6 +333,43 @@ export function dayStreak(matches, playerId, now = Date.now()) {
   let best = 0;
   for (const d of days) { if (days.has(d - 1)) continue; let k = 0; while (days.has(d + k)) k++; best = Math.max(best, k); }
   return { current, best, playedToday: days.has(today) };
+}
+
+// ---------- Serien mit Serien-Schutz (Joker) ----------
+
+/**
+ * Tages- und Wochen-Serie mit Joker (siehe shieldLedger in stats.js), ein gemeinsamer Joker-Vorrat für beide.
+ * rows/matches: für die Wochen-Medaillen (wie bei milestones), dayMatches/weekMatches: wie bei dayStreak/weekStreak.
+ * Ergebnis: { day: { current, best, playedToday, pending, savedAt }, week: { current, best, playedThisWeek, pending, savedAt },
+ *   on (Schutz gerade an), jokers (Vorrat jetzt, nach vorläufig gebuchten Lücken), max }.
+ * pending: so viele ausgelassene Tage/Wochen hält gerade ein Joker (Serie reißt nicht, wenn man bald spielt).
+ * savedAt: Zeitpunkt, an dem zuletzt ein Joker die laufende Serie gerettet hat.
+ */
+export function shieldedStreaks({ rows, matches, dayMatches, weekMatches, playerId, now = Date.now() }) {
+  const medalTimes = [];
+  missionCounts(rows, matches, playerId, (ts, c) => { if (c.medals > medalTimes.length) medalTimes.push(ts); });
+  const shield = shieldFor(medalTimes);
+  const tr = streakTracker(shield);
+  const mine = (list) => list.filter((m) => m.status === 'finished' && m.players.includes(playerId));
+  const events = [...mine(dayMatches).map((m) => [m.createdAt, 'day']), ...mine(weekMatches).map((m) => [m.createdAt, 'week'])]
+    .sort((a, b) => a[0] - b[0] || (a[1] === 'week' ? -1 : 1)); // wie in collect(): erst die Woche, dann der Tag
+  for (const [ts, kind] of events) tr.add(kind, ts);
+  const week = tr.now('week', now);
+  const day = tr.now('day', now);
+  const on = !!getSettings().streakShield;
+  const jokers = shield ? shield.stockAt(now) : Math.min(JOKER_MAX, medalTimes.length);
+  return {
+    day: { current: day.current, best: day.best, playedToday: day.played, pending: day.pending, savedAt: day.savedAt },
+    week: { current: week.current, best: week.best, playedThisWeek: week.played, pending: week.pending, savedAt: week.savedAt },
+    on, jokers, max: JOKER_MAX,
+  };
+}
+
+/** Kurzer Hinweis, wenn ein Joker gerade hilft: „🧊 Joker hat deine Serie gerettet“ – sonst null. */
+export function shieldNote(ss, now = Date.now()) {
+  if (ss.day.pending || ss.week.pending) return '🧊 Ein Joker hält deine Serie – spiel bald wieder, sonst reißt sie';
+  const recent = [ss.day.savedAt, ss.week.savedAt].filter((t) => t && now - t < 2 * DAY);
+  return recent.length ? '🧊 Joker hat deine Serie gerettet' : null;
 }
 
 // ---------- Abend-Krone ----------

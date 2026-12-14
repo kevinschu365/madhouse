@@ -1,5 +1,5 @@
 import { h, toast, confirmDialog } from '../dom.js';
-import { getSettings, updateSettings, reloadSettings, getPlayers, displayName } from '../../core/settings.js';
+import { getSettings, updateSettings, reloadSettings, getPlayers, displayName, setStreakShield } from '../../core/settings.js';
 import { availableVoices, unlock, speechSupported, announceTurn, say, t, voiceLangOf, SPEECH_LANGS, QUIP_RATES, TAUNT_LEVELS } from '../../audio/speech.js';
 import { INTRO_MODES } from '../../audio/intro.js';
 import { exportAll, importAll, wipeAll, offerFile, dbGetAll } from '../../core/storage.js';
@@ -12,7 +12,7 @@ import { listCameras } from '../../vision/camera.js';
 
 // Menüpunkte der Einstellungen; cards = Überschriften der Karten, die auf der Unterseite erscheinen
 const SECTIONS = [
-  { id: 'phone', icon: '📱', title: 'Dieses Handy & Startseite', note: 'Wer bin ich, was zeigt die Startseite', cards: ['Dieses Handy'] },
+  { id: 'phone', icon: '📱', title: 'Dieses Handy & Startseite', note: 'Wer bin ich, was zeigt die Startseite, Serien-Schutz', cards: ['Dieses Handy'] },
   { id: 'voice', icon: '🔊', title: 'Ansagen & Töne', note: 'Stimme, Dialekt, Sprüche, Warntöne', cards: ['Ansage'] },
   { id: 'camera', icon: '📷', title: 'Kamera & Geräte-Check', note: 'Erkennung, Diagnose, Kalibrierung, Gerät', cards: ['Kamera', 'Geräte-Check'] },
   { id: 'tour', icon: '🏆', title: 'Turnier & Live', note: 'Schreiber, Highlights, Handys, Zeitplan', cards: ['Turnier & Live'] },
@@ -54,6 +54,10 @@ export function render(root, params, nav) {
         toggle('homeShowWeek', 'Startseite: Aufgaben (Tag und Woche) zeigen'),
         toggle('homeShowProgress', 'Startseite: Fortschritt zeigen'),
         toggle('homeAllPlayers', 'Startseite: alle Spieler zeigen', 'Sonst nur du'),
+        // Serien-Schutz: nur auf Wunsch (Standard aus). Ausschalten nimmt schon gerettete Serien nicht zurück.
+        h('div', { class: 'list-item' },
+          h('span', { class: 'name' }, '🧊 Serien-Schutz (Joker)', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Jede Wochen-Medaille bringt einen Joker (höchstens 2). Lässt du einen Spieltag oder eine Woche aus, rettet ein Joker deine Serie. Gilt ab dem Einschalten, nicht rückwirkend.')),
+          h('button', { class: `chip ${s.streakShield ? 'on' : ''}`, onclick: () => { setStreakShield(!s.streakShield); toast(!s.streakShield ? '🧊 Serien-Schutz an' : 'Serien-Schutz aus', 1400); draw(); } }, s.streakShield ? 'An' : 'Aus')),
       ),
 
       h('div', { class: 'card stack' },

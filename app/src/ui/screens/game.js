@@ -17,8 +17,9 @@ import { CRICKET_NUMBERS } from '../../rules/cricket.js';
 import { getMode } from '../../rules/index.js';
 import { isBotId, botLevel, botThrow } from '../../game/bot.js';
 import { showMatchDetail } from '../matchDetail.js';
-import { rivalries, duelFacts, weekStatus, crownHolder, showcaseIcons, playDayStart } from '../../stats/progress.js';
+import { rivalries, duelFacts, weekStatus, crownHolder, showcaseIcons, playDayStart, nearGoals, goalText } from '../../stats/progress.js';
 import { milestoneToast, rankUpScreen } from '../celebrate.js';
+import { planEndBlock } from '../trainingPlanView.js';
 import { startHeartbeat, leaveBoard, liveState, isKicked, deviceId } from '../../core/live.js';
 
 /** Checkout-Kürzel („T20“, „D10“, „BULL“, „13“) als Ansagetext. */
@@ -845,7 +846,9 @@ export function render(root, params, nav) {
   // ---------- Feier-Momente: neue Meilensteine schon während des Spiels ----------
   // Beim Start wird gemerkt, was jeder schon hat; nach jeder Aufnahme wird neu gerechnet.
   // stand: Freischalt-Stand je Spieler für die Sprüche-Sammlung (audio/quipPacks.js) – Rang, Meilensteine, Medaillen
-  const live = { ready: false, rows: [], matches: [], reached: {}, rank: {}, shownRank: new Set(), timer: null, best: {}, stand: {}, quips: {}, rival: {} };
+  const live = { ready: false, rows: [], matches: [], reached: {}, rank: {}, shownRank: new Set(), timer: null, best: {}, stand: {}, quips: {}, rival: {}, near: {} };
+  // Offene Meilensteine mit Zähler: id -> wie viel noch fehlt (für „Fast geschafft“ im Spiel)
+  const nearLeft = (ms) => new Map(nearGoals(ms, 999).map((g) => [g.id, g.left]));
   resetQuipMemory();
   // Ansage: Sprüche aus dem Pool des Spielers, der geworfen hat. Gäste und Spiele gegen den Computer: nur Standard.
   session.quipStand = (i) => (live.ready ? live.stand[session.match.players[i]] || null : null);
@@ -887,6 +890,7 @@ export function render(root, params, nav) {
       for (const pid of session.match.players) {
         if (isGuestId(pid)) continue;
         const ms = milestones(live.rows, real, pid);
+        live.near[pid] = nearLeft(ms);
         const stand = standFrom(ms);
         live.stand[pid] = stand;
         live.reached[pid] = stand.reached; // dieselbe Menge: neue Meilensteine gelten sofort auch für die Sprüche
@@ -921,6 +925,7 @@ export function render(root, params, nav) {
       const all = [...live.matches, m];
       // Gesprochen wird je Aufnahme nur das Wichtigste (Rang vor Meilenstein vor Bestwert) – der Rest ist nur zu sehen
       const speak = [];
+      let hinted = false; // schon ein Hinweis (Bestwert / Fast geschafft) in dieser Aufnahme – Toasts überschreiben sich sonst
       m.players.forEach((pid, i) => {
         if (isGuestId(pid) || !live.reached[pid]) return; // Gäste: keine Meilensteine
         // Neuer persönlicher Bestwert schon im Spiel (nur wer schon Spiele hat, sonst wäre alles „neu“)
@@ -932,10 +937,12 @@ export function render(root, params, nav) {
             b.finish = now.highestCheckout;
             b.turn = Math.max(b.turn, now.highest); // nur ein Hinweis je Aufnahme
             toast(`🏆 ${who}Neues höchstes Finish – ${b.finish}!`, 3500);
+            hinted = true;
             if (getSettings().quips !== false) speak.push([1, `Neuer Bestwert! Höchstes Finish, ${b.finish}.`]);
           } else if (now.highest > b.turn) {
             b.turn = now.highest;
             toast(`🔥 ${who}Neue höchste Aufnahme – ${b.turn}!`, 3500);
+            hinted = true;
             if (getSettings().quips !== false) speak.push([1, `Neuer Bestwert! ${b.turn}.`]);
           }
         }
@@ -946,6 +953,17 @@ export function render(root, params, nav) {
         const who = m.players.length > 1 ? m.playerNames[i] : '';
         for (const x of fresh.slice(0, 3)) milestoneToast(x, who);
         if (fresh.length && getSettings().quips !== false) speak.push([2, `${who ? `${who}, ` : ''}Meilenstein: ${fresh[0].title}`]);
+        // „Fast geschafft“: Ziel, das sich in dieser Aufnahme bewegt hat und jetzt ganz nah ist (höchstens ein Hinweis je Aufnahme)
+        const before = live.near[pid] || new Map();
+        live.near[pid] = nearLeft(ms);
+        if (!fresh.length && !hinted && getSettings().nearHints !== false) {
+          const g = nearGoals(ms, 20).find((x) => before.has(x.id) && x.left < before.get(x.id) && (x.left <= 3 || x.ratio >= 0.9));
+          if (g) {
+            hinted = true;
+            toast(`🎯 ${who ? `${who}: ` : ''}Fast geschafft! ${goalText(g)}`, 3500);
+            if (g.left === 1 && getSettings().quips !== false) speak.push([0, `${who ? `${who}, ` : ''}nur noch eins bis ${g.title}`]);
+          }
+        }
         const now = standFrom(ms);
         if (now.rank > live.rank[pid]) {
           live.rank[pid] = now.rank;
@@ -978,6 +996,7 @@ export function render(root, params, nav) {
       h('div', { class: 'confirmturn num' }, res.text),
       recordEl,
       milestonesEl,
+      planEndBlock({ m, res, close: () => s.close(), nav }), // Trainingsplan: „Weiter: Übung 2 von 4“
       h('button', {
         class: 'btn primary',
         onclick: () => {
@@ -1021,7 +1040,7 @@ export function render(root, params, nav) {
       const st = getSettings();
       // Eingabe: Pro Dart / Scheibe / Summe (Summe nur bei X01); mit Kamera: Kamera aus – Handeingabe
       const inputs = [['dart', '🎯 Pro Dart'], ['board', '⭕ Scheibe'], ...(supportsTotal ? [['total', '🔢 Summe']] : [])];
-      const turns = derive(session.match).legs.flatMap((l) => l.turns).slice(-6).reverse();
+      const hasTurns = derive(session.match).legs.some((l) => l.turns.length);
       box.replaceChildren(
         // Kopf bleibt beim Scrollen oben stehen: ✕ schließt das Menü und es geht direkt im Spiel weiter
         h('div', { class: 'sheethead' }, h('h2', {}, 'Menü'), h('button', { class: 'iconbtn', 'aria-label': 'Menü schließen', onclick: () => s.close() }, '✕')),
@@ -1077,18 +1096,8 @@ export function render(root, params, nav) {
         training ? null : h('div', { class: 'grid2' },
           h('button', { class: 'btn', onclick: () => liveStatsSheet() }, '📊 Statistik'),
           h('button', { class: 'btn', onclick: () => shareSnapshot() }, '📤 Stand teilen')),
-        turns.length ? h('div', { class: 'small dim' }, '↶ Zurück bis zu einer Aufnahme (danach neu eintragen):') : null,
-        turns.length ? h('div', { class: 'turnlist' }, turns.map((tr) => h('button', {
-          class: 'chip',
-          onclick: async () => {
-            const n = session.match.turns.length - tr.index;
-            if (!(await confirmDialog('Zurücknehmen?', `${n} Aufnahme${n > 1 ? 'n' : ''} werden zurückgenommen – bis einschließlich ${session.match.playerNames[tr.player]} (${turnShort(tr)}).`, { ok: 'Zurücknehmen' }))) return;
-            clearTimeout(botTimer);
-            selected = null;
-            for (let i = 0; i < n; i++) session.undoTurn();
-            s.close();
-          },
-        }, `${session.match.playerNames[tr.player]}: ${turnShort(tr)}`))) : null,
+        toggle('nearHints', '🎯 „Fast geschafft“-Hinweise', 'Im Spiel: „Noch 2 bis ‚50× 100+‘“, wenn ein Meilenstein ganz nah ist'),
+        hasTurns ? h('button', { class: 'btn', onclick: () => undoSheet(() => s.close()) }, '↶ Zurück zu einer Aufnahme …') : null,
         h('button', { class: 'btn primary', onclick: () => s.close() }, '▶ Weiterspielen'),
         h('button', { class: 'btn', onclick: () => { s.close(); nav.go('home'); } }, 'Pause (Startseite)'),
       h('button', {
@@ -1105,6 +1114,45 @@ export function render(root, params, nav) {
     };
     fill();
     const s = sheet(box);
+  }
+
+  /**
+   * ☰ › „Zurück zu einer Aufnahme …“: eigene Liste der letzten Aufnahmen, neueste oben, nach Leg gruppiert.
+   * Jede Zeile: „Wurf N“ (die wievielte Aufnahme des Spielers im Leg), Spieler, Ergebnis.
+   * Antippen nimmt alle Aufnahmen bis einschließlich dieser zurück (danach neu eintragen).
+   */
+  function undoSheet(closeMenu) {
+    const legs = derive(session.match).legs;
+    const all = legs.flatMap((l) => {
+      const count = {};
+      return l.turns.map((t) => ({ ...t, round: (count[t.player] = (count[t.player] || 0) + 1) }));
+    });
+    const turns = all.slice(-12).reverse();
+    const multiLeg = new Set(turns.map((t) => t.legOverall)).size > 1 || legs.length > 1;
+    const who = (tr) => `${multiLeg ? `Leg ${tr.legOverall} · ` : ''}Wurf ${tr.round} · ${session.match.playerNames[tr.player]}`;
+    const rows = [];
+    let lastLeg = null;
+    for (const tr of turns) {
+      if (multiLeg && tr.legOverall !== lastLeg) { rows.push(h('div', { class: 'menusec' }, `Leg ${tr.legOverall}`)); lastLeg = tr.legOverall; }
+      rows.push(h('button', {
+        class: 'list-item undorow',
+        onclick: async () => {
+          const n = session.match.turns.length - tr.index;
+          if (!(await confirmDialog('Zurücknehmen?', `${n} Aufnahme${n > 1 ? 'n' : ''} werden zurückgenommen – bis einschließlich ${who(tr)} (${turnShort(tr)}).`, { ok: 'Zurücknehmen' }))) return;
+          clearTimeout(botTimer);
+          selected = null;
+          for (let i = 0; i < n; i++) session.undoTurn();
+          sh.close();
+          closeMenu();
+        },
+      }, h('b', { class: 'accent undowurf' }, `Wurf ${tr.round}`), h('span', { class: 'name' }, session.match.playerNames[tr.player]), h('b', { class: 'num' }, turnShort(tr))));
+    }
+    const sh = sheet(h('div', { class: 'stack' },
+      h('div', { class: 'sheethead' }, h('h2', {}, '↶ Zurück zu einer Aufnahme'), h('button', { class: 'iconbtn', 'aria-label': 'Schließen', onclick: () => sh.close() }, '✕')),
+      h('div', { class: 'small dim' }, 'Antippen nimmt alle Aufnahmen bis einschließlich dieser zurück – danach neu eintragen. „Wurf“ = die wievielte Aufnahme des Spielers im Leg.'),
+      rows,
+      all.length > turns.length ? h('div', { class: 'small dim' }, `Die letzten ${turns.length} Aufnahmen.`) : null,
+      h('button', { class: 'btn primary', onclick: () => sh.close() }, 'Zurück zum Menü')));
   }
 
   /** Kurztext einer Aufnahme für die Liste im Menü: „60“, „Bust“, „Check 40“. */

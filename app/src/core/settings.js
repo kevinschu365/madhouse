@@ -17,6 +17,8 @@ export const DEFAULT_SETTINGS = {
   tauntLevel: 'normal',      // Härte der Sticheleien: 'mild' | 'normal' (mild + hart) | 'brutal' (muss der Spieler freigeschaltet haben)
   intro: 'short',            // Einlauf-Ansage beim Spielstart: 'off' | 'short' (Rang + Name) | 'full' (mit Einleitung, Kampfname, Abend-Krone)
   say26: true,            // bei 26 „Twenty fucking six“ statt „26“
+  streakShield: false,       // Serien-Schutz: Joker (aus Wochen-Medaillen) retten Tages-/Wochen-Serie bei einer Lücke
+  streakShieldLog: [],       // Zeiträume, in denen der Schutz an war: [[von, bis|null], …] – Ausschalten wirkt nicht rückwirkend
   ownerId: null,             // Wem gehört dieses Handy? (Spieler-Kennung) – Startseite zeigt dann nur ihn
   homeAllPlayers: false,     // Startseite: trotzdem alle Spieler zeigen
   homeShowWeek: true,        // Startseite: Karte „Wochenaufgaben“
@@ -92,6 +94,14 @@ export function updateSettings(patch) {
 }
 export function reloadSettings() {
   settings = { ...DEFAULT_SETTINGS, ...lsGet('settings', {}) };
+}
+/** Serien-Schutz an/aus. Merkt sich die Zeiträume, damit Ausschalten gerettete Serien nicht nachträglich reißt. */
+export function setStreakShield(on, now = Date.now()) {
+  const log = (settings.streakShieldLog || []).map((p) => [...p]);
+  const open = log.length && log[log.length - 1][1] == null;
+  if (on && !open) log.push([now, null]);
+  if (!on && open) log[log.length - 1][1] = now;
+  updateSettings({ streakShield: !!on, streakShieldLog: log });
 }
 export function onSettings(fn) {
   listeners.add(fn);

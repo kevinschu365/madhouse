@@ -9,8 +9,12 @@ import { GameSession } from '../../game/session.js';
 import { showWhatsNewOnce } from '../../changelog.js';
 import { getPlayers, getSettings, updateSettings, ownerId, displayName } from '../../core/settings.js';
 import { milestones, playerRank } from '../../stats/stats.js';
-import { weeklyChallenges, weekStatus, dayStatus, weekStreak, dayStreak, crownHolder, nearGoals } from '../../stats/progress.js';
-import { showEveningRecap } from '../recapSheet.js';
+import { weeklyChallenges, weekStatus, dayStatus, crownHolder, nearGoals, shieldedStreaks, shieldNote } from '../../stats/progress.js';
+
+/** Serien für die Startseite: days/weeks wie bisher, dazu ss (Joker-Stand). */
+const streakPart = (ss) => ({ days: ss.day, weeks: ss.week, ss });
+import { showEveningRecap, showYearRecap } from '../recapSheet.js';
+import { recapYears } from '../../stats/yearRecap.js';
 import { liveServer, takeEndedNotice, setCloudCode, setMyBoard, liveActive } from '../../core/live.js';
 import { showCode } from '../../core/cloud.js';
 
@@ -65,6 +69,18 @@ export function render(root, params, nav) {
     }
   });
   const tonight = h('div', { class: 'card tonight hidden', onclick: () => showEveningRecap() });
+  // Jahresrückblick: vom 1. Dezember bis 31. Januar ein Knopf auf der Startseite (im Januar fürs Vorjahr), nur wenn es Spiele aus dem Jahr gibt
+  const yearBtn = h('button', { class: 'btn hidden' });
+  const nowD = new Date();
+  if (nowD.getMonth() === 11 || nowD.getMonth() === 0) {
+    const year = nowD.getMonth() === 0 ? nowD.getFullYear() - 1 : nowD.getFullYear();
+    dbGetAll('matches').then((all) => {
+      if (!recapYears(all).includes(year)) return;
+      yearBtn.textContent = `🎆 Dein Dartjahr ${year} ansehen`;
+      yearBtn.onclick = () => showYearRecap(year);
+      yearBtn.classList.remove('hidden');
+    }).catch(() => {});
+  }
   // Fortschritt: Wochenaufgaben, Ränge, Serien, „Fast geschafft“ (wird nachgeladen)
   const progress = h('div', { class: 'homeprogress hidden' });
   progressCard(nav).then((parts) => { if (parts) { progress.replaceChildren(...parts); progress.classList.remove('hidden'); } }).catch((e) => console.warn(e));
@@ -82,6 +98,7 @@ export function render(root, params, nav) {
       h('button', { class: 'btn bigtile', onclick: () => nav.go('records') }, h('span', { class: 'tileicon' }, '🏅'), 'Rekorde'),
       h('button', { class: 'btn bigtile', onclick: () => nav.go('milestones') }, h('span', { class: 'tileicon' }, '🎖️'), 'Meilensteine')),
     tonight,
+    yearBtn,
     progress,
     // Spieler, Kamera kalibrieren und Anleitung liegen jetzt im Menü der Einstellungen
     h('div', { class: 'grid2', style: { gap: '10px' } },
@@ -168,7 +185,7 @@ async function progressCard(nav) {
   const others = people.length - visible.length;
   const data = visible.map((p) => {
     const ms = milestones(usable, real, p.id);
-    return { p, ms, rk: playerRank(ms), wk: weekStatus(usable, real, p.id), dy: dayStatus(usable, real, p.id), weeks: weekStreak(real, p.id), days: dayStreak(finishedAll, p.id), goal: nearGoals(ms, 1)[0] };
+    return { p, ms, rk: playerRank(ms), wk: weekStatus(usable, real, p.id), dy: dayStatus(usable, real, p.id), goal: nearGoals(ms, 1)[0], ...streakPart(shieldedStreaks({ rows: usable, matches: real, dayMatches: finishedAll, weekMatches: real, playerId: p.id })) };
   });
   const redraw = () => nav.go('home');
   const collapsed = s.homeCollapsed || {};
@@ -221,14 +238,15 @@ async function progressCard(nav) {
 
   // Karte 2: Fortschritt je Spieler
   if (s.homeShowProgress !== false && data.length) {
-    const rowsEl = data.map(({ p, rk, weeks, days, goal }) => {
+    const rowsEl = data.map(({ p, rk, weeks, days, goal, ss }) => {
       const span = rk.next ? rk.next.min - rk.rank.min : 1;
       const pct = rk.next ? Math.min(100, Math.round(((rk.points - rk.rank.min) / span) * 100)) : 100;
       // Was zum nächsten Rang fehlt, ohne Emoji: „158 P. bis Weltranglisten-Spieler“
       const need = rk.next
         ? `${[rk.next.min > rk.points ? `${(rk.next.min - rk.points).toLocaleString('de-DE')} P.` : null, rk.next.elite > rk.elite ? `${rk.next.elite - rk.elite} Elite` : null].filter(Boolean).join(' + ')} bis ${rk.next.title}`
         : 'Höchster Rang erreicht';
-      const atRisk = days.current && !days.playedToday;
+      const atRisk = days.current && !days.playedToday && !days.pending;
+      const note = ss.on ? shieldNote(ss) : null;
       const serie = days.current ? `${days.current} ${days.current === 1 ? 'Tag' : 'Tage'}` : weeks.current ? `${weeks.current} ${weeks.current === 1 ? 'Woche' : 'Wochen'}` : null;
       return h('div', { class: 'prow', onclick: () => nav.go('milestones', { player: p.id }) },
         h('div', { class: 'badge sm', style: `--rc: ${rk.rank.color}` }, rk.rank.icon),
@@ -237,11 +255,14 @@ async function progressCard(nav) {
             h('div', { class: 'prowname' },
               h('b', {}, p.name, crown && crown.playerId === p.id ? h('span', { class: 'crown', title: 'Abend-Krone' }, ' 👑') : null),
               h('span', { class: 'prowrank', style: `color: ${rk.rank.color}` }, rk.rank.title)),
-            serie ? h('span', { class: 'pill', title: 'Tage bzw. Wochen in Folge gespielt' }, `Serie ${serie}`) : null),
+            h('span', { class: 'prowpills' },
+              serie ? h('span', { class: 'pill', title: 'Tage bzw. Wochen in Folge gespielt' }, `Serie ${serie}`) : null,
+              ss.on ? h('span', { class: 'pill joker', title: 'Serien-Schutz: Joker auf Vorrat (je Wochen-Medaille einer)' }, `🧊 ${ss.jokers}`) : null)),
           h('div', { class: 'rankbar' }, h('div', { style: { width: `${pct}%`, background: rk.rank.color } })),
           h('div', { class: 'prowmeta' }, need),
           goal ? h('div', { class: 'prowgoal' }, h('span', { class: 'dim' }, 'Nächstes Ziel '), `${goal.title} · noch ${goal.left.toLocaleString('de-DE')}`) : null,
-          atRisk ? h('div', { class: 'prowwarn' }, 'Heute noch spielen, damit die Serie hält') : null,
+          note ? h('div', { class: 'prowjoker' }, note) : null,
+          atRisk ? h('div', { class: 'prowwarn' }, ss.on && ss.jokers ? 'Heute noch spielen – sonst springt ein Joker ein' : 'Heute noch spielen, damit die Serie hält') : null,
         ),
         h('span', { class: 'chev' }, '›'),
       );

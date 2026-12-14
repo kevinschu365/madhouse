@@ -1,5 +1,8 @@
-import { h, toast } from '../dom.js';
-import { dbGetAll } from '../../core/storage.js';
+import { h, toast, sheet, confirmDialog } from '../dom.js';
+import { confetti } from '../celebrate.js';
+import { doubleHeatSvg } from '../boardSvg.js';
+import { doubleAttempts, doubleMap, doubleTrend, rateColor, getDoubleGoals, addDoubleGoal, removeDoubleGoal, goalStatus, checkDoubleGoals, DOUBLE_TARGETS, GOAL_MIN_ATTEMPTS } from '../../stats/doubleGoals.js';
+import { dbGetAll, lsGet, lsSet } from '../../core/storage.js';
 import { getPlayers, displayName, ownerId, isGuestId } from '../../core/settings.js';
 import { playerStats, detectionStats, cricketStats, trainingRecords, doubleStats } from '../../stats/stats.js';
 import { isBotId } from '../../game/bot.js';
@@ -9,7 +12,7 @@ import { lineChart } from '../chart.js';
 import { getMode, isTraining } from '../../rules/index.js';
 import { trainingTips } from '../../stats/coach.js';
 
-const TABS = [['x01', 'X01'], ['cricket', 'Cricket'], ['training', 'Training'], ['compare', '⚖️ Vergleich']]; // Rekorde und Meilensteine haben eigene Bereiche (records.js, milestones.js)
+const TABS = [['x01', 'X01'], ['doubles', 'Doppel'], ['cricket', 'Cricket'], ['training', 'Training'], ['compare', '⚖️ Vergleich']]; // Rekorde und Meilensteine haben eigene Bereiche (records.js, milestones.js)
 
 export function render(root, params, nav) {
   // Früher war „Rekorde“ ein Reiter hier – jetzt eigener Bereich
@@ -89,7 +92,7 @@ export function render(root, params, nav) {
       // Trefferquote je Doppel: zeigt, welches Doppel gut sitzt und welches man üben sollte
       const dbl = doubleStats(pr);
       if (dbl.length) {
-        body.appendChild(sec('🎯 Doppel-Quote'));
+        body.appendChild(sec('🎯 Doppel-Quote', h('button', { class: 'chip', onclick: () => { tab = 'doubles'; draw(); } }, 'Trefferbild & Ziele ›')));
         body.appendChild(h('div', { class: 'card dbllist' }, dbl.map((d) => h('div', { class: 'dblrow' },
           h('b', {}, d.target),
           h('div', { class: 'ratebar' }, h('div', { style: { width: `${Math.round(d.rate * 100)}%` } })),
@@ -251,6 +254,133 @@ export function render(root, params, nav) {
       body.appendChild(info('Kennzahlen aus beendeten X01-Spielen gegen echte Spieler (wie im Reiter X01). Grün = der bessere Wert.'));
     };
 
+    // 🎯 Doppel: Trefferbild je Doppel (Spiele; Doubles-Training und Bob's 27 nur per Schalter) und eigene Ziele
+    let dblTraining = lsGet('dblTraining', false); // Schalter „Training mitzählen“ – Standard aus: nur Spiele
+    let dblSel = null;
+    const drawDoubles = () => {
+      const everything = doubleAttempts(usable, finished, selectedPlayer);
+      const all = dblTraining ? everything : everything.filter((a) => a.source === 'spiel');
+      // Neu erreichte Ziele feiern (einmalig, danach als erreicht gespeichert)
+      const fresh = checkDoubleGoals(selectedPlayer, all);
+      if (fresh.length) {
+        confetti();
+        toast(`🎯 Ziel erreicht: ${fresh.map((g) => `${g.target} ${Math.round(g.goal * 100)} %`).join(', ')}`, 3500);
+      }
+      const list = all;
+      const map = doubleMap(list);
+      const p = (v) => `${Math.round(v * 100)} %`;
+      const tried = [...map.values()].filter((e) => e.attempts);
+      const totalA = tried.reduce((n, e) => n + e.attempts, 0);
+      const totalH = tried.reduce((n, e) => n + e.hits, 0);
+      const best = tried.filter((e) => e.attempts >= 10).sort((a, b) => b.rate - a.rate)[0];
+      if (!dblSel || !map.has(dblSel)) dblSel = (tried.slice().sort((a, b) => b.attempts - a.attempts)[0] || {}).target || 'D20';
+
+      body.appendChild(hero([
+        kpi(totalA ? p(totalH / totalA) : '–', 'Doppel-Quote'),
+        kpi(totalA.toLocaleString('de-DE'), 'Versuche'),
+        kpi(best ? best.target : '–', 'Bestes Doppel'),
+      ], `${tried.length} von 21 Doppeln geworfen · Tipp auf ein Feld zeigt Details`));
+
+      // Schalter: Doubles-Training und Bob's 27 mitzählen (gilt auch für die Ziele), wird gemerkt
+      const trainCount = everything.length - everything.filter((a) => a.source === 'spiel').length;
+      body.appendChild(h('div', { class: 'list-item' },
+        h('span', { class: 'name' }, 'Training mitzählen',
+          h('div', { class: 'dim', style: { fontSize: '13px' } }, dblTraining
+            ? 'Doubles-Training und Bob’s 27 zählen mit – aus: nur Spiele'
+            : `Nur Spiele. An: Doubles-Training und Bob’s 27 dazu${trainCount ? ` (${trainCount.toLocaleString('de-DE')} Darts)` : ''}`)),
+        h('button', { class: `chip ${dblTraining ? 'on' : ''}`, onclick: () => { dblTraining = !dblTraining; lsSet('dblTraining', dblTraining); draw(); } }, dblTraining ? 'An' : 'Aus')));
+
+      // Board: Farbe nach Quote, Zahl = Quote in %
+      const boardBox = h('div', { class: 'dblheatbox' });
+      boardBox.innerHTML = doubleHeatSvg({
+        colorOf: (t) => rateColor(map.get(t)),
+        labelOf: (t) => { const e = map.get(t); return e && e.attempts ? String(Math.round(e.rate * 100)) : ''; },
+        selected: dblSel,
+      });
+      boardBox.addEventListener('click', (ev) => {
+        const t = ev.target.closest && ev.target.closest('[data-target]');
+        if (t) { dblSel = t.getAttribute('data-target'); draw(); }
+      });
+      body.appendChild(boardBox);
+      body.appendChild(h('div', { class: 'dblscale small dim' },
+        h('span', {}, '0 %'), h('div', { class: 'dblscalebar' }), h('span', {}, '50 %+'), h('span', { class: 'dblscalenone' }), h('span', {}, 'nicht geworfen')));
+
+      // Detail zum gewählten Doppel
+      const e = map.get(dblSel);
+      const tr = doubleTrend(list, dblSel);
+      const trendText = tr.recent.attempts && tr.before.attempts
+        ? `${tr.recent.rate >= tr.before.rate ? '📈' : '📉'} Letzte 30 Tage ${p(tr.recent.rate)} (${tr.recent.attempts} Versuche) · davor ${p(tr.before.rate)} (${tr.before.attempts})`
+        : tr.recent.attempts ? `Letzte 30 Tage: ${p(tr.recent.rate)} (${tr.recent.attempts} Versuche)`
+          : tr.before.attempts ? `In den letzten 30 Tagen nicht geworfen · davor ${p(tr.before.rate)}` : 'Noch keine Versuche.';
+      const open = getDoubleGoals(selectedPlayer).find((g) => g.target === dblSel && !g.reachedAt);
+      body.appendChild(h('div', { class: 'card dbldetail' },
+        h('div', { class: 'dbldetailhead' }, h('b', { class: 'dblbig' }, dblSel === 'BULL' ? 'Bull' : dblSel),
+          h('div', {}, h('b', { class: 'num' }, e.attempts ? p(e.rate) : '–'), h('div', { class: 'small dim' }, `${e.hits} / ${e.attempts} getroffen`))),
+        e.attempts && dblTraining ? h('div', { class: 'small dim' }, `Spiele ${e.game.hits}/${e.game.attempts} · Training ${e.training.hits}/${e.training.attempts}`) : null,
+        h('div', { class: 'small' }, trendText),
+        h('button', { class: 'btn', onclick: () => goalDialog(dblSel, all) }, open ? `🎯 Ziel für ${dblSel} ändern` : `🎯 Ziel für ${dblSel} setzen`)));
+
+      // Ziele
+      const goals = getDoubleGoals(selectedPlayer);
+      body.appendChild(sec('🎯 Meine Doppel-Ziele', h('button', { class: 'chip', onclick: () => goalDialog(dblSel, all) }, '+ Ziel')));
+      if (!goals.length) body.appendChild(h('p', { class: 'dim small' }, 'Noch kein Ziel. Wähle ein Doppel und setz dir eine Quote, z. B. „D16 von 25 % auf 35 %“. Gezählt wird ab dem Moment, in dem du das Ziel setzt.'));
+      for (const g of goals) {
+        const st = goalStatus(g, all);
+        body.appendChild(h('div', { class: `card dblgoal ${g.reachedAt ? 'done' : ''}` },
+          h('div', { class: 'dblgoalhead' },
+            h('b', {}, `${g.reachedAt ? '✅ ' : ''}${g.target === 'BULL' ? 'Bull' : g.target}: ${p(g.start || 0)} → ${p(g.goal)}`),
+            h('button', { class: 'iconbtn small', 'aria-label': 'Ziel löschen', onclick: async () => {
+              if (await confirmDialog('Ziel löschen?', `${g.target} · Ziel ${p(g.goal)}`, { ok: 'Löschen', danger: true })) { removeDoubleGoal(selectedPlayer, g.id); draw(); }
+            } }, '✕')),
+          h('div', { class: 'ratebar big' }, h('div', { style: { width: `${Math.round((g.reachedAt ? 1 : st.progress) * 100)}%` } })),
+          h('div', { class: 'small dim' }, g.reachedAt
+            ? `Erreicht am ${date(g.reachedAt)}${g.reachedRate != null ? ` mit ${p(g.reachedRate)}` : ''}`
+            : st.attempts
+              ? `Seit ${date(g.createdAt)}: ${p(st.rate)} (${st.hits}/${st.attempts})${st.missing ? ` · noch mindestens ${st.missing} Versuche bis zur Wertung` : st.rate < g.goal ? ` · noch ${Math.max(1, Math.round((g.goal - st.rate) * 100))} Prozentpunkte` : ''}`
+              : `Seit ${date(g.createdAt)} noch kein Versuch – wirf ${g.target} im Spiel oder im Doubles-Training`)));
+      }
+      body.appendChild(info(
+        'Spiele: Jeder Dart bei einem Ein-Dart-Finish (z. B. Rest 32 = D16) ist ein Versuch auf dieses Doppel – wie bei der Doppel-Quote im Reiter X01. Summen-Aufnahmen zählen nur, wenn das Doppel eindeutig ist.',
+        'Training (nur mit Schalter „Training mitzählen“): Jeder Dart im Doubles-Training und bei Bob\'s 27 zählt als Versuch auf das jeweilige Ziel-Doppel. Der Schalter gilt auch für die Ziele.',
+        `Ziele: Gezählt werden nur Versuche ab dem Setzen des Ziels. Erreicht ist es, wenn die Quote seitdem mindestens so hoch ist wie das Ziel – frühestens nach ${GOAL_MIN_ATTEMPTS} Versuchen, damit ein Glückstreffer nicht reicht.`));
+    };
+
+    /** Ziel setzen: Doppel wählen, Zielquote antippen. */
+    const goalDialog = (target, all) => {
+      let t = target || 'D20';
+      const box = h('div', { class: 'stack' });
+      const fill = () => {
+        const e = doubleMap(all).get(t);
+        const cur = e.attempts ? e.rate : 0;
+        const p = (v) => `${Math.round(v * 100)} %`;
+        // Vorschläge: die nächsten 5er-Schritte über der aktuellen Quote (10–95 %); schon sehr hoch: die obersten zum Halten
+        const all5 = Array.from({ length: 18 }, (_, i) => (i + 2) / 20);
+        const above = all5.filter((v) => v > cur + 0.001);
+        const steps = above.length ? above.slice(0, 6) : all5.slice(-3);
+        box.replaceChildren(
+          h('h2', {}, '🎯 Doppel-Ziel'),
+          h('label', { class: 'field' }, h('span', {}, 'Doppel'),
+            h('select', { onchange: (ev) => { t = ev.target.value; fill(); } },
+              DOUBLE_TARGETS.map((d) => h('option', { value: d, selected: d === t }, d === 'BULL' ? 'Bull' : d)))),
+          h('div', { class: 'small dim' }, e.attempts ? `Bisher: ${p(cur)} (${e.hits}/${e.attempts})` : 'Noch keine Versuche auf dieses Doppel.'),
+          h('div', { class: 'small' }, 'Zielquote:'),
+          h('div', { class: 'chips' }, steps.map((v) => h('button', {
+            class: 'chip',
+            onclick: () => {
+              addDoubleGoal(selectedPlayer, t, v, cur);
+              s.close();
+              toast(`Ziel gesetzt: ${t} ${p(cur)} → ${p(v)}`, 2200);
+              dblSel = t;
+              draw();
+            },
+          }, p(v)))),
+          h('div', { class: 'small dim' }, `Gezählt wird ab jetzt. Erreicht ist das Ziel frühestens nach ${GOAL_MIN_ATTEMPTS} Versuchen.`),
+          h('button', { class: 'btn', onclick: () => s.close() }, 'Abbrechen'));
+      };
+      fill();
+      const s = sheet(box);
+    };
+
     const draw = () => {
       body.replaceChildren(
         h('div', { class: 'topbar' }, h('button', { class: 'iconbtn', onclick: () => nav.go('home') }, '‹'), h('h1', {}, 'Statistik')),
@@ -264,6 +394,7 @@ export function render(root, params, nav) {
         h('button', { class: `tab ${tab === k ? 'on' : ''}`, onclick: () => { tab = k; draw(); } }, label))));
       if (tab === 'training') { drawTraining(); return; }
       if (tab === 'compare') { drawCompare(); return; }
+      if (tab === 'doubles') { drawDoubles(); return; }
       const pr = usable.filter((r) => r.playerId === selectedPlayer && r.mode === tab);
       const myMatches = finished
         .filter((m) => m.mode === tab && !isTraining(m.mode) && !vsBot(m) && m.players.length > 1 && m.players.includes(selectedPlayer))

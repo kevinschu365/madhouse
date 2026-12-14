@@ -3,7 +3,7 @@
 // Tipp auf einen Meilenstein öffnet die Details: Fortschritt, alle Stufen der Reihe, Vitrine – beim Doppel-Sammler alle 21 Doppel.
 import { h, toast, sheet } from '../dom.js';
 import { milestones, playerRank, RANKS, MILESTONE_CATEGORIES, MILESTONE_GROUPS, nextRankText, rankNeed, ELITE_PTS } from '../../stats/stats.js';
-import { rivalries, crownHolder, weekStreak, dayStreak, getShowcase, toggleShowcase, seasonStatus, pastSeasons, SEASON_RANKS, SEASON_POINTS_NOTE, weekStatus, dayStatus, missionCounts } from '../../stats/progress.js';
+import { rivalries, crownHolder, shieldedStreaks, shieldNote, getShowcase, toggleShowcase, seasonStatus, pastSeasons, SEASON_RANKS, SEASON_POINTS_NOTE, weekStatus, dayStatus, missionCounts } from '../../stats/progress.js';
 import { loadStatsData, pickDefault, playerPicker, date, sec, kpi, topbar } from '../statsData.js';
 import { showMatchDetail } from '../matchDetail.js';
 import { getSettings, getPlayers } from '../../core/settings.js';
@@ -27,6 +27,34 @@ export function render(root, params, nav) {
     let player = pickDefault(ids, params.player);
     let scope = params.tab === 'quips' ? 'quips' : 'games'; // 'games' | 'trophies' | 'quips' | 'training'
 
+    // Seltenheit: Wie viele Spieler auf diesem Handy (ohne Gäste, mit mindestens einem Spiel) haben den Meilenstein?
+    // Einmal je Seitenaufruf, nachgeladen – die Seite erscheint vorher schon. onRarity: was danach neu gezeichnet wird.
+    let rarity = null; // { total, count: Map(id -> Anzahl Spieler) }
+    let onRarity = null;
+    const rarityIds = ids.filter((id) => realMatches.some((m) => m.players.length > 1 && m.players.includes(id)));
+    setTimeout(() => {
+      const count = new Map();
+      for (const id of rarityIds) for (const m of milestones(usable, realMatches, id)) if (m.at) count.set(m.id, (count.get(m.id) || 0) + 1);
+      rarity = { total: rarityIds.length, count };
+      if (onRarity) onRarity();
+    }, 30);
+    /** { n, total, rare } oder null (weniger als 2 Spieler / noch nicht berechnet). Selten: höchstens 30 % (mind. einer) haben ihn. */
+    const rareOf = (m) => {
+      if (!rarity || rarity.total < 2) return null;
+      const n = rarity.count.get(m.id) || 0;
+      return { n, total: rarity.total, rare: rarity.total >= 3 && n >= 1 && n <= Math.max(1, Math.floor(rarity.total * 0.3)) };
+    };
+    const rareTag = (m) => { const r = rareOf(m); return r && r.rare ? h('span', { class: 'raretag', title: `${r.n} von ${r.total} Spielern` }, `💎 selten · ${r.n}/${r.total}`) : null; };
+    /** Satz für die Detailansicht: „Nur 2 von 7 Spielern auf diesem Handy haben ihn“. */
+    const rareText = (m, mine) => {
+      const r = rareOf(m);
+      if (!r) return rarity ? null : 'Seltenheit wird berechnet …';
+      if (!r.n) return `Hat noch keiner der ${r.total} Spieler auf diesem Handy – sei der Erste!`;
+      if (r.n === 1 && mine) return `Nur du hast ihn – von ${r.total} Spielern auf diesem Handy`;
+      if (r.n === r.total) return `Alle ${r.total} Spieler auf diesem Handy haben ihn`;
+      return `${r.rare ? 'Nur ' : ''}${r.n} von ${r.total} Spielern auf diesem Handy ${r.n === 1 ? 'hat' : 'haben'} ihn`;
+    };
+
     // Training: eigene Meilensteine (Trainings, Darts, Spieltage), zählen nicht für Rang und Saison
     const drawTraining = () => {
       const ms = milestones(usable, realMatches, player, { scope: 'training' }).filter((m) => m.cat === 'grind' && !m.id.startsWith('wstreak') && !m.id.startsWith('day-'));
@@ -48,6 +76,7 @@ export function render(root, params, nav) {
     let trophyCat = 'all';
     let trophySort = 'new'; // 'new' | 'old' | 'pts'
     const drawTrophies = (ms, showDetail) => {
+      onRarity = () => draw();
       const got = ms.filter((m) => m.at);
       const cats = MILESTONE_CATEGORIES.filter((c) => got.some((m) => m.cat === c.id));
       const shown = got.filter((m) => trophyCat === 'all' || m.cat === trophyCat)
@@ -65,7 +94,8 @@ export function render(root, params, nav) {
       body.appendChild(h('div', { class: 'trophies' }, shown.map((m) => h('button', { class: `trophy ${m.elite ? 'elite' : ''}`, onclick: () => showDetail(m) },
         h('div', { class: 'ticon' }, m.icon),
         h('b', {}, m.title),
-        h('span', { class: 'dim small' }, `${date(m.at)} · ${m.pts} P.`)))));
+        h('span', { class: 'dim small' }, `${date(m.at)} · ${m.pts} P.`),
+        rareTag(m)))));
       body.appendChild(h('p', { class: 'dim small' }, 'Antippen zeigt, wann und in welchem Spiel die Trophäe erreicht wurde. ⭐ In die Vitrine legen: erscheint neben deinem Namen.'));
     };
 
@@ -130,6 +160,7 @@ export function render(root, params, nav) {
 
     const draw = () => {
       body.replaceChildren(topbar('Meilensteine', nav));
+      onRarity = null;
       if (!ids.length) { body.appendChild(h('p', { class: 'dim' }, 'Noch keine Spiele gespeichert.')); return; }
       body.appendChild(playerPicker(ids, names, player, (v) => { player = v; draw(); }));
       // Spiele (zählen für Rang und Saison) oder Training (eigene Ansicht, zählt nicht für den Rang)
@@ -146,8 +177,11 @@ export function render(root, params, nav) {
       const rk = playerRank(ms);
       const me = names.get(player) || '?';
       const crown = crownHolder(usable, realMatches);
-      const streak = weekStreak(realMatches, player);
-      const days = dayStreak(finished, player); // Tages-Serie: auch Trainings und Spiele gegen den Computer
+      // Serien (Tages-Serie: auch Trainings und Spiele gegen den Computer), mit Joker, wenn der Serien-Schutz an ist
+      const sst = shieldedStreaks({ rows: usable, matches: realMatches, dayMatches: finished, weekMatches: realMatches, playerId: player });
+      const streak = sst.week;
+      const days = sst.day;
+      const jokerNote = sst.on ? shieldNote(sst) : null;
       const pctOf = (r) => (r.next ? Math.round(((r.points - r.rank.min) / (r.next.min - r.rank.min)) * 100) : 100);
       const inShowcase = new Set(getShowcase(player));
 
@@ -188,7 +222,9 @@ export function render(root, params, nav) {
           h('h2', {}, hidden ? 'Geheimer Meilenstein' : `${m.elite ? '★ ' : ''}${m.title}`),
           h('div', { class: 'msdmeta' },
             h('span', { class: 'pill' }, `${cat ? cat.icon : ''} ${cat ? cat.title : ''}`),
-            h('span', { class: `pill ${m.elite ? 'gold' : ''}` }, `${m.pts} Punkte${m.elite ? ' · Elite' : ''}`)),
+            h('span', { class: `pill ${m.elite ? 'gold' : ''}` }, `${m.pts} Punkte${m.elite ? ' · Elite' : ''}`),
+            rareOf(m) && rareOf(m).rare ? h('span', { class: 'pill raretag' }, '💎 selten') : null),
+          rareText(m, !!m.at) ? h('div', { class: 'small dim msrare' }, `👥 ${rareText(m, !!m.at)}`) : null,
           m.at
             ? [h('div', { class: 'msdstate done' }, `✅ Erreicht am ${date(m.at)}`), achievedIn(m)]
             : hidden ? h('div', { class: 'msdstate dim' }, 'Was hier steckt, verrät sich erst, wenn es passiert.')
@@ -252,10 +288,12 @@ export function render(root, params, nav) {
           h('div', { class: 'small dim' }, nextRankText(rk))),
         h('div', { class: 'kpis' }, kpi(fmt(rk.points), 'Punkte'), kpi(`${rk.done} / ${ms.length}`, 'Meilensteine'), kpi(`${rk.elite}★`, 'Elite')),
         h('div', { class: 'heropills' },
-          h('span', { class: `pill ${days.current && !days.playedToday ? 'warn' : ''}` }, `📆 ${days.current} ${days.current === 1 ? 'Tag' : 'Tage'}${days.current && !days.playedToday ? ' · heute noch!' : ''}`),
+          h('span', { class: `pill ${days.current && !days.playedToday && !days.pending ? 'warn' : ''}` }, `📆 ${days.current} ${days.current === 1 ? 'Tag' : 'Tage'}${days.current && !days.playedToday && !days.pending ? ' · heute noch!' : ''}`),
           h('span', { class: 'pill' }, `🔥 ${streak.current} ${streak.current === 1 ? 'Woche' : 'Wochen'}`),
           h('span', { class: 'pill' }, `Beste: ${days.best} T. · ${streak.best} W.`),
+          sst.on ? h('span', { class: 'pill joker', title: 'Serien-Schutz: je Wochen-Medaille ein Joker, höchstens 2' }, `🧊 Joker ${sst.jokers} / ${sst.max}`) : null,
           hasCrown ? h('span', { class: 'pill gold' }, `👑 Abend-Krone · Ø ${crown.average.toFixed(1)}`) : null),
+        jokerNote ? h('div', { class: 'prowjoker' }, jokerNote) : null,
         h('div', { class: 'vitrinebox' }, [0, 1, 2].map((i) => {
           const m = vitrine[i];
           return h('div', { class: `vslot ${m ? 'on tap' : ''}`, onclick: () => m && showDetail(m) }, h('div', { class: 'vicon' }, m ? m.icon : '＋'), h('div', { class: 'vtitle' }, m ? m.title : 'Vitrine frei'));
@@ -349,7 +387,8 @@ export function render(root, params, nav) {
           h('div', { class: 'mstext' },
             h('b', {}, m.secret && !m.at ? '???' : `${m.elite ? '★ ' : ''}${m.title}`),
             h('span', { class: 'num' }, `${m.at ? date(m.at) : m.progress && !m.secret ? `${fmt(m.progress[0])} / ${fmt(m.progress[1])}` : 'noch offen'} · ${m.pts} P.${inShowcase.has(m.id) ? ' · ⭐' : ''}`),
-            showBar ? h('div', { class: 'ratebar thin' }, h('div', { style: { width: `${Math.round((m.progress[0] / m.progress[1]) * 100)}%` } })) : null));
+            showBar ? h('div', { class: 'ratebar thin' }, h('div', { style: { width: `${Math.round((m.progress[0] / m.progress[1]) * 100)}%` } })) : null,
+            m.secret && !m.at ? null : rareTag(m)));
       };
       // Aufklappbare Gruppe (Kategorie oder Unterteilung); key merkt sich, was offen ist
       const fold = (key, icon, title, list, inner, cls = 'mscat', open = false) => {
@@ -392,6 +431,7 @@ export function render(root, params, nav) {
         }).filter(Boolean));
       }
       renderList();
+      onRarity = renderList;
       body.appendChild(h('p', { class: 'dim small' }, 'Gezählt werden beendete Spiele gegen echte Spieler und Trainings. Spiele gegen den Computer und Gäste zählen nicht. Elite-Meilensteine (★) bringen viele Punkte und werden für die oberen Ränge gebraucht.'));
     };
     draw();
