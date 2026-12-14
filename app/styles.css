@@ -100,6 +100,9 @@ label.field > span { display: block; color: var(--text-dim); font-size: 14px; ma
 .key.mult.on { border-color: var(--accent); }
 .key.miss { font-size: 16px; color: var(--text-dim); white-space: nowrap; }
 .key[disabled] { opacity: .35; }
+/* Karte „Auf welches Doppel?“ nach dem Checkout (Summen-Eingabe): große Tasten, das übliche Doppel umrandet */
+.key.dblkey { min-height: 54px; font-size: 20px; }
+.key.dblkey.usual:not([disabled]) { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
 /* Cricket: nur 15–20 (plus 25/Bull/Daneben darunter), dafür große Felder */
 /* Kopfzeile: Platzhalter rechts, damit die Info mittig bleibt */
 .spacer-btn { visibility: hidden; }

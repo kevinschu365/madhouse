@@ -121,6 +121,69 @@ export function checkoutPaths(rest, dartsLeft = 3, count = 3) {
   return picked;
 }
 
+// Alle Punktzahlen, die ein einzelner Dart bringen kann (0 = daneben)
+const ONE_DART = new Set([0, 25, 50]);
+for (let n = 1; n <= 20; n++) { ONE_DART.add(n); ONE_DART.add(2 * n); ONE_DART.add(3 * n); }
+/** Geht diese Punktzahl mit höchstens k Darts? */
+function scoreable(points, k) {
+  if (points === 0) return true;
+  if (points < 0 || k < 1) return false;
+  for (const v of ONE_DART) if (v && v <= points && scoreable(points - v, k - 1)) return true;
+  return false;
+}
+
+/**
+ * Auf welchen Doppeln kann ein Rest mit so vielen Darts ausgecheckt worden sein?
+ * Ergebnis z. B. ['D8', 'D16', 'D20', 'BULL'] (D1 … D20, dann Bull) – für die Frage nach dem Checkout bei Summen-Eingabe.
+ */
+export function possibleDoubles(rest, darts = 3) {
+  const out = [];
+  for (let n = 1; n <= 20; n++) if (scoreable(rest - 2 * n, darts - 1)) out.push(`D${n}`);
+  if (scoreable(rest - 50, darts - 1)) out.push('BULL');
+  return out;
+}
+
+/** Rest, der mit einem Dart auszuchecken ist (2–40 gerade oder 50): Ein Dart bei so einem Rest geht „aufs Doppel“. */
+const isOneDartFinish = (r) => r === 50 || (r >= 2 && r <= 40 && r % 2 === 0);
+
+/**
+ * Wie viele Darts einer Aufnahme können aufs Doppel gegangen sein? Ergebnis [mindestens, höchstens].
+ * Ein Dart zählt, wenn der Rest vor ihm mit einem Dart auszuchecken war. Durchgespielt werden alle Wege,
+ * die mit so vielen Darts genau diese Punkte ergeben (points === rest: Checkout, letzter Dart ein Doppel).
+ * Beispiele: Rest 70, 14 Punkte -> [0, 0] (der Rest war nie ein Ein-Dart-Finish); Rest 60, 20 Punkte -> [0, 2];
+ * Rest 40, 0 Punkte -> [3, 3]; Checkout 95 mit 2 Darts -> [1, 1]. Nicht für überworfene Aufnahmen (siehe bustDoubleDarts).
+ */
+export function doubleDartRange(rest, points, darts = 3) {
+  const checkout = points === rest;
+  let lo = Infinity;
+  let hi = -1;
+  const walk = (rem, left, need, count) => {
+    const c = count + (isOneDartFinish(rem) ? 1 : 0);
+    if (left === 1) {
+      if (!ONE_DART.has(need) || (checkout && !(need === 50 || (need <= 40 && need % 2 === 0)))) return;
+      lo = Math.min(lo, c); hi = Math.max(hi, c);
+      return;
+    }
+    for (const v of ONE_DART) {
+      if (v > need || rem - v < 2) continue; // kein Überwerfen und kein Checkout mitten in der Aufnahme
+      walk(rem - v, left - 1, need - v, c);
+    }
+  };
+  if (points >= 0 && points <= rest && rest - points !== 1 && darts >= 1) walk(rest, darts, points, 0);
+  return hi < 0 ? [0, 0] : [lo, hi];
+}
+
+/**
+ * Überworfen: Wie viele Darts können höchstens aufs Doppel gegangen sein? Die einzelnen Darts sind hier nicht
+ * bekannt – es zählt nur, wie früh der Rest ein Ein-Dart-Finish gewesen sein kann (3 = sofort, 0 = gar nicht).
+ */
+export function bustDoubleDarts(rest) {
+  if (isOneDartFinish(rest)) return 3;
+  const after1 = [...ONE_DART].filter((v) => v && rest - v >= 2).map((v) => rest - v);
+  if (after1.some(isOneDartFinish)) return 2;
+  return after1.some((r) => [...ONE_DART].some((v) => v && isOneDartFinish(r - v))) ? 1 : 0;
+}
+
 /** 'T20' -> { segment: 20, multiplier: 3 }; 'BULL', '25', 'D16', '7', '0'. */
 export function labelToHit(label) {
   if (label === 'BULL') return { segment: 25, multiplier: 2 };

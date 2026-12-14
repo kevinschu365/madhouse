@@ -8,6 +8,27 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.46.1',
+    date: '14.12.2026',
+    items: [
+      'Summen-Eingabe: „Wie viele Darts aufs Doppel?“ kommt nur noch, wenn mit den eingetippten Punkten wirklich ein Dart aufs Doppel gegangen sein kann. Beispiel: Rest 70 und 14 geworfen (Rest 56) – keine Frage mehr, weil der Rest nie mit einem Dart auszuchecken war',
+      'Die Auswahl bietet nur noch die Zahlen an, die möglich sind (z. B. Rest 60 und 20 geworfen: 0, 1 oder 2 – nicht 3)',
+      'Steht die Zahl ohnehin fest, wird sie ohne Frage eingetragen – z. B. Rest 40 und 0 Punkte (alle drei aufs Doppel) oder Checkout 95 mit zwei Darts (einer aufs Doppel)',
+      'Beim Überwerfen wird nur gefragt, wenn der Rest dafür niedrig genug war',
+    ],
+  },
+  {
+    version: '1.46.0',
+    date: '14.12.2026',
+    items: [
+      'Menü im Spiel (☰): oben rechts gibt es jetzt ein ✕ und unten den Knopf „▶ Weiterspielen“ – das Menü schließt und es geht direkt im Spiel weiter, ohne Umweg über die Startseite. Das ✕ bleibt beim Scrollen oben stehen',
+      'Neu bei der Summen-Eingabe: Nach einem Checkout fragt eine große Karte „Auf welches Doppel?“ – D1 bis D20 und Bullseye. Antippbar sind nur die Doppel, die mit diesem Rest und dieser Zahl Darts möglich sind; das übliche Doppel ist umrandet',
+      'Damit stimmen Doppel-Quote je Doppel und die Meilensteine genauer: Doppel-Sammler, Tops (D20), Madhouse (D1), Bull-Finish und Aufgaben wie „Auf D16 auschecken“ zählen jetzt auch bei Summen-Eingabe',
+      'Steht das Doppel ohnehin fest (Checkout mit einem Dart), wird nicht gefragt. „Weiß ich nicht“ trägt den Checkout ohne Doppel ein wie bisher',
+      'Gilt für neue Spiele ab dieser Version – ältere Checkouts per Summe bleiben, wie sie waren',
+    ],
+  },
+  {
     version: '1.45.0',
     date: '10.11.2026',
     items: [

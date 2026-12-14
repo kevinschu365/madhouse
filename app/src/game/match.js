@@ -182,11 +182,12 @@ function finalize(m) {
  * doubleDarts: wie viele davon aufs Doppel gingen (für die Checkout-Quote); null = nicht gefragt.
  * Eine offene Aufnahme mit einzelnen Darts wird dabei ersetzt.
  */
-export function enterTotal(match, points, darts = 3, doubleDarts = null) {
+export function enterTotal(match, points, darts = 3, doubleDarts = null, double = null) {
   const st = derive(match);
   if (st.finished) return null;
   const m = clone(match);
-  const turn = { player: st.current, darts: [], total: { points, darts, ...(doubleDarts != null ? { doubleDarts } : {}) }, closed: true, openedAt: Date.now(), closedAt: Date.now(), ts: Date.now() };
+  // double: bei einem Checkout das getroffene Doppel ('D16', 'BULL'), wenn der Spieler es angegeben hat (seit 1.46.0)
+  const turn = { player: st.current, darts: [], total: { points, darts, ...(doubleDarts != null ? { doubleDarts } : {}), ...(double ? { double } : {}) }, closed: true, openedAt: Date.now(), closedAt: Date.now(), ts: Date.now() };
   if (st.openTurnIndex >= 0) m.turns[st.openTurnIndex] = turn;
   else m.turns.push(turn);
   return finalize(m);
@@ -260,9 +261,14 @@ export function throwRows(match) {
         // gepunktet wurde: kein Punkt, oder Checkout mit lauter Darts aufs Doppel (z. B. 40: D20 daneben, D20 drin).
         const oneDart = mode.isOnFinish ? mode.isOnFinish(rest) : false;
         const sameDouble = oneDart && dd && ((info.ev.points === 0 && !info.ev.bust) || (info.ev.finished && dd === used));
-        const doubleTarget = sameDouble ? (rest === 50 ? 'BULL' : `D${rest / 2}`) : null;
+        const restDouble = rest === 50 ? 'BULL' : `D${rest / 2}`;
+        // Seit 1.46.0 gibt der Spieler nach dem Checkout das getroffene Doppel an (total.double): Das gilt sicher
+        // für den Checkout-Dart. Für die Fehlversuche davor nur, wenn es zum eindeutigen Fall oben passt.
+        const picked = info.ev.finished ? info.total.double || null : null;
+        const sure = sameDouble && (!picked || picked === restDouble);
         for (let k = 0; k < used; k++) {
           const last = k === used - 1;
+          const doubleTarget = last && picked ? picked : sure ? restDouble : null;
           rows.push({
             id: `${match.id}:${info.index}:${k}`,
             matchId: match.id,

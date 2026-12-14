@@ -3,7 +3,7 @@ import { h, banner, toast, sheet, confirmDialog } from '../dom.js';
 import { createMatch, throwRows, derive } from '../../game/match.js';
 import { GameSession } from '../../game/session.js';
 import { hitLabel, allHits, dartScore } from '../../core/board.js';
-import { checkoutPath, checkoutPaths, turnPlan } from '../../rules/checkout.js';
+import { checkoutPath, checkoutPaths, turnPlan, possibleDoubles, doubleDartRange, bustDoubleDarts } from '../../rules/checkout.js';
 import { boardSvg, hitFromSvgEvent } from '../boardSvg.js';
 import { keepAwake } from '../../core/wakelock.js';
 import { getSettings, updateSettings, isGuestId, getPlayers } from '../../core/settings.js';
@@ -313,6 +313,7 @@ export function render(root, params, nav) {
     const rest = st.turnEval.startRemaining;
     let darts = 3;
     let doubleDarts = null; // Darts aufs Doppel (für die Checkout-Quote)
+    let double = null;      // getroffenes Doppel beim Checkout ('D16', 'BULL'); null = nicht angegeben
     if (points === rest) {
       // Checkout: Mit wie vielen Darts? (nur mögliche Anzahl anbieten)
       const options = [1, 2, 3].filter((n) => checkoutPath(rest, n));
@@ -320,25 +321,40 @@ export function render(root, params, nav) {
       darts = options.length === 1 ? options[0] : await askDarts(options);
       if (!darts) return;
       // Davon aufs Doppel? Mindestens der Checkout-Dart; bei einem Dart steht es fest
-      doubleDarts = darts === 1 ? 1 : await askDoubleDarts('Davon aufs Doppel?', 1, darts);
+      // (gefragt wird nur, wenn es mehr als eine Möglichkeit gibt – z. B. nicht bei 95 mit 2 Darts)
+      const [coMin, coMax] = session.match.options.doubleOut ? doubleDartRange(rest, rest, darts) : [1, darts];
+      doubleDarts = darts === 1 ? 1 : coMin === coMax && coMax > 0 ? coMax : await askDoubleDarts('Davon aufs Doppel?', Math.max(1, coMin), coMax || darts);
       if (doubleDarts == null) return;
+      // Auf welches Doppel? Steht es nicht fest (z. B. 1 Dart), wird gefragt – für Doppel-Quote und Meilensteine
+      if (session.match.options.doubleOut) {
+        const dbls = possibleDoubles(rest, darts);
+        if (dbls.length === 1) double = dbls[0];
+        else if (dbls.length > 1) {
+          double = await askDouble(rest, darts, dbls);
+          if (double === undefined) return; // Abbrechen: nichts eintragen
+        }
+      }
     } else {
-      // Kein Checkout. Ein Dart kann aufs Doppel gegangen sein, wenn
-      //  - vorher ein Finish mit höchstens 2 Darts drin war (z. B. 40, 81, 110), oder
-      //  - nach der Aufnahme ein Ein-Dart-Rest bleibt (z. B. 121: T20 T11, D14 daneben -> Rest 28).
+      // Kein Checkout. Ein Dart geht aufs Doppel, wenn der Rest vor ihm mit einem Dart auszuchecken war
+      // (z. B. Rest 60: 20 getroffen, dann zweimal an D20 vorbei; oder 121: T20 T11, D14 daneben -> Rest 28).
       const after = rest - points;
       const bust = after < 0 || after === 1;
-      const onFinishAfter = !bust && rest <= 170 && st.mode.isOnFinish(after);
-      if (session.match.options.doubleOut && (checkoutPath(rest, 2) || onFinishAfter)) {
-        doubleDarts = await askDoubleDarts('Wie viele Darts aufs Doppel?', 0, 3);
-        if (doubleDarts == null) return;
+      // Gefragt wird nur, wenn mit genau diesen Punkten wirklich ein Dart aufs Doppel gegangen sein kann
+      // (Rest 70, 14 geworfen -> Rest 56: unmöglich, keine Frage). Steht die Zahl fest, wird sie ohne Frage eingetragen.
+      if (session.match.options.doubleOut) {
+        const [lo, hi] = bust ? [0, bustDoubleDarts(rest)] : doubleDartRange(rest, points, 3);
+        if (hi > 0 && lo === hi) doubleDarts = hi;
+        else if (hi > 0) {
+          doubleDarts = await askDoubleDarts('Wie viele Darts aufs Doppel?', lo, hi);
+          if (doubleDarts == null) return;
+        }
       }
     }
     const before = session.state;
     const name = session.match.playerNames;
     typed = '';
     selected = null;
-    const ev = await session.enterTotal(points, darts, doubleDarts);
+    const ev = await session.enterTotal(points, darts, doubleDarts, double);
     if (!ev) return;
     const now = session.state;
     if (!now.finished && now.legOverall === before.legOverall) banner(`${ev.bust ? 'Überworfen' : points}\n${name[now.current]} ist dran`, 1500);
@@ -357,6 +373,31 @@ export function render(root, params, nav) {
         h('div', { class: 'keys4' }, ...[0, 1, 2, 3].map((n) => h('button', { class: 'key', disabled: n < min || n > max, style: { minHeight: '64px', fontSize: '26px' }, onclick: () => pick(n) }, n))),
         h('button', { class: 'btn ghost', onclick: () => pick(null) }, 'Abbrechen'),
       ), { onClose: () => resolve(null) });
+    });
+  }
+
+  /**
+   * Große Karte nach dem Checkout (Summen-Eingabe): Auf welches Doppel? D1–D20 und Bullseye, nur die möglichen
+   * sind antippbar, das übliche Doppel ist hervorgehoben. Ergebnis: 'D16' / 'BULL', null = „Weiß ich nicht“
+   * (Checkout zählt trotzdem), undefined = Abbrechen.
+   */
+  function askDouble(rest, darts, possible) {
+    return new Promise((resolve) => {
+      let s;
+      const pick = (v) => { resolve(v); s.close(); };
+      const path = checkoutPath(rest, darts);
+      const usual = path ? path[path.length - 1] : null;
+      const key = (id, label, style = {}) => h('button', {
+        class: `key dblkey${id === usual ? ' usual' : ''}`, disabled: !possible.includes(id), style, onclick: () => pick(id),
+      }, label);
+      s = sheet(h('div', { class: 'stack' },
+        h('h2', {}, 'Auf welches Doppel?'),
+        h('p', { class: 'dim', style: { margin: '-6px 0 0', fontSize: '14px' } }, `Checkout ${rest} – für deine Doppel-Quote und die Meilensteine.`),
+        h('div', { class: 'keys4' }, ...Array.from({ length: 20 }, (_, i) => key(`D${i + 1}`, `D${i + 1}`))),
+        key('BULL', '🎯 Bullseye'),
+        h('button', { class: 'btn ghost', onclick: () => pick(null) }, 'Weiß ich nicht – ohne Doppel eintragen'),
+        h('button', { class: 'btn ghost', onclick: () => pick(undefined) }, 'Abbrechen'),
+      ), { onClose: () => resolve(undefined) });
     });
   }
 
@@ -982,7 +1023,8 @@ export function render(root, params, nav) {
       const inputs = [['dart', '🎯 Pro Dart'], ['board', '⭕ Scheibe'], ...(supportsTotal ? [['total', '🔢 Summe']] : [])];
       const turns = derive(session.match).legs.flatMap((l) => l.turns).slice(-6).reverse();
       box.replaceChildren(
-        h('h2', {}, 'Menü'),
+        // Kopf bleibt beim Scrollen oben stehen: ✕ schließt das Menü und es geht direkt im Spiel weiter
+        h('div', { class: 'sheethead' }, h('h2', {}, 'Menü'), h('button', { class: 'iconbtn', 'aria-label': 'Menü schließen', onclick: () => s.close() }, '✕')),
         h('div', { class: 'menusec' }, '🔊 Ansage'),
         toggle('quiet', 'Ruhe-Modus', 'Gar nichts ansagen (auch 🔇 oben rechts)'),
         h('label', { class: 'field' }, h('span', {}, 'Stimme / Sprache'),
@@ -1047,6 +1089,7 @@ export function render(root, params, nav) {
             s.close();
           },
         }, `${session.match.playerNames[tr.player]}: ${turnShort(tr)}`))) : null,
+        h('button', { class: 'btn primary', onclick: () => s.close() }, '▶ Weiterspielen'),
         h('button', { class: 'btn', onclick: () => { s.close(); nav.go('home'); } }, 'Pause (Startseite)'),
       h('button', {
         class: 'btn danger',
