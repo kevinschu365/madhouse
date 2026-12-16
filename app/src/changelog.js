@@ -8,6 +8,15 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.51.0',
+    date: '16.12.2026',
+    items: [
+      '📨 Einmal-Einladungen: Der Gründer verschickt für jeden Mitspieler eine eigene Einladung (☁️ Gruppe online › „Einladung für einen Mitspieler“). Sie gilt nur einmal und 7 Tage lang, weitergeleitet nützt sie nichts. Der eigentliche Gruppen-Code bleibt geheim',
+      '🔄 Code erneuern: Der Gründer kann der Gruppe einen neuen Code geben. Mit dem alten kann danach niemand mehr etwas sehen oder hochladen. Alle Spiele ziehen mit um, die Mitglieder treten mit einer neuen Einladung einmal neu bei (ihre Spiele bleiben)',
+      'Beitreten geht mit Einladung oder (wie bisher) mit dem Gruppen-Code. Wer noch mit einem alten Code verbunden ist, bekommt einen klaren Hinweis',
+    ],
+  },
+  {
     version: '1.50.1',
     date: '16.12.2026',
     items: [

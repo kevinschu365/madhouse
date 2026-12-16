@@ -9,7 +9,7 @@ import { showChangelog } from '../../changelog.js';
 import { offerSync, syncImportButton } from '../syncUi.js';
 import { importSync, SYNC_FORMAT } from '../../core/sync.js';
 import { listCameras } from '../../vision/camera.js';
-import { groupCode, syncGroup, setGroupCode, isFounder, shareMode, canShareCode, foundGroup, joinGroup, setShareMode, setFounderKey, groupName, cleanGroupName, setGroupName } from '../../core/groupSync.js';
+import { groupCode, syncGroup, setGroupCode, isFounder, shareMode, canShareCode, foundGroup, joinGroup, setShareMode, setFounderKey, groupName, cleanGroupName, setGroupName, createInvite, showInvite, renewGroup } from '../../core/groupSync.js';
 import { showCode, cloudEnabled } from '../../core/cloud.js';
 
 // Menüpunkte der Einstellungen; cards = Überschriften der Karten, die auf der Unterseite erscheinen
@@ -325,11 +325,11 @@ function groupCard(redraw) {
       h('p', { class: 'dim', style: { margin: 0, fontSize: '14px' } }, 'Automatischer Abgleich übers Internet: Alle Handys in derselben Gruppe haben dieselben Spiele – nach jedem Spiel, beim Öffnen und alle paar Minuten, solange die App offen ist. Jeder sieht auf seinem Handy seine richtige Statistik (Average, Doppelquote, Trefferbild …). Es wird nur zusammengeführt, nie etwas gelöscht. Ohne Netz wird später nachgeschickt.'),
       h('button', {
         class: 'btn primary', onclick: async () => {
-          const v = await promptDialog('Gruppe beitreten', '', { ok: 'Beitreten', placeholder: 'Code, z. B. K7P2-QX9M' });
+          const v = await promptDialog('Gruppe beitreten', '', { ok: 'Beitreten', placeholder: 'Einladung, z. B. K7P2Q-X9MAB' });
           if (v == null) return;
           try { await after(await joinGroup(v), 'Gruppe'); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
         },
-      }, '🔑 Gruppe beitreten (Code eingeben)'),
+      }, '🔑 Gruppe beitreten (Einladung eingeben)'),
       isFounder() ? h('button', {
         class: 'btn', onclick: async () => {
           const n = await promptDialog('Name der neuen Gruppe', '', { ok: 'Gründen', placeholder: 'z. B. Dartrunde Dienstag' });
@@ -342,22 +342,36 @@ function groupCard(redraw) {
   }
   const shareText = `Madhouse-Gruppe${groupName() ? ` „${groupName()}“` : ''}: In der App unter Einstellungen › Abgleich & Sicherung › ☁️ Gruppe beitreten und diesen Code eingeben: ${showCode(code)}`;
   const mode = shareMode();
+  // Teilen: iPhone-Teilen-Menü, sonst in die Zwischenablage, sonst anzeigen
+  const shareOut = async (text, show, copied) => {
+    if (navigator.share) { try { await navigator.share({ text }); } catch { /* abgebrochen */ } return; }
+    try { await navigator.clipboard.writeText(text); toast(copied, 1800); } catch { toast(show, 6000); }
+  };
   return h('div', { class: 'card stack' },
     h('h3', { style: { margin: 0 } }, '☁️ Gruppe online'),
     groupName() ? h('div', { style: { fontSize: '22px', fontWeight: 800, textAlign: 'center' } }, groupName())
       : isFounder() ? h('div', { class: 'dim', style: { textAlign: 'center', fontSize: '14px' } }, 'Noch ohne Namen – unten „Gruppe benennen“') : null,
     canShareCode()
       ? h('div', { style: { fontSize: '30px', fontWeight: 800, letterSpacing: '2px', textAlign: 'center' } }, showCode(code))
-      : h('div', { class: 'dim', style: { textAlign: 'center', fontSize: '15px' } }, '✅ Du bist in der Gruppe. Neue Mitspieler bekommen den Code vom Gründer.'),
-    h('p', { class: 'dim', style: { margin: 0, fontSize: '14px' } }, 'Abgleich läuft automatisch (nach jedem Spiel, beim Öffnen, alle paar Minuten).' + (canShareCode() ? ' Code nur Mitspielern geben – wer ihn kennt, sieht die Spiele der Gruppe.' : '')),
+      : h('div', { class: 'dim', style: { textAlign: 'center', fontSize: '15px' } }, '✅ Du bist in der Gruppe. Neue Mitspieler bekommen eine Einladung vom Gründer.'),
+    h('p', { class: 'dim', style: { margin: 0, fontSize: '14px' } }, 'Abgleich läuft automatisch (nach jedem Spiel, beim Öffnen, alle paar Minuten).' + (canShareCode() ? ' Der Gruppen-Code gilt mehrfach – wer ihn kennt, sieht die Spiele der Gruppe. Sicherer sind Einladungen (gelten nur einmal).' : '')),
     status,
     h('button', { class: 'btn primary', onclick: (e) => run(e.currentTarget) }, '🔄 Jetzt abgleichen'),
-    canShareCode() ? h('button', {
-      class: 'btn', onclick: async () => {
-        if (navigator.share) { try { await navigator.share({ text: shareText }); } catch { /* abgebrochen */ } return; }
-        try { await navigator.clipboard.writeText(shareText); toast('Code kopiert', 1500); } catch { toast(showCode(code), 4000); }
+    // Gründer: Einmal-Einladung (gilt einmal, 7 Tage) – der Gruppen-Code selbst bleibt geheim
+    isFounder() ? h('button', {
+      class: 'btn', onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const inv = showInvite(await createInvite());
+          await shareOut(`Einladung in die Madhouse-Gruppe${groupName() ? ` „${groupName()}“` : ''}: In der App unter Einstellungen › Abgleich & Sicherung › ☁️ „Gruppe beitreten“ tippen und eingeben: ${inv}\n(Gilt nur einmal und 7 Tage lang.)`, `Einladung: ${inv}`, `Einladung ${inv} kopiert`);
+        } catch (err) { toast(`☁️ ${err.message}`, 4000); }
+        btn.disabled = false;
       },
-    }, '📤 Code an Mitspieler schicken') : null,
+    }, '📨 Einladung für einen Mitspieler') : null,
+    canShareCode() ? h('button', {
+      class: 'btn ghost', onclick: () => shareOut(shareText, showCode(code), 'Code kopiert'),
+    }, '📤 Gruppen-Code schicken (gilt mehrfach)') : null,
     // Nur der Gründer: Namen ändern
     isFounder() ? h('button', {
       class: 'btn', onclick: async () => {
@@ -377,6 +391,16 @@ function groupCard(redraw) {
           redraw();
         },
       }, l)))) : null,
+    // Gründer: Code erneuern – der alte Code (und jede Weitergabe davon) wird ungültig
+    isFounder() ? h('button', {
+      class: 'btn ghost', onclick: async (e) => {
+        if (!(await confirmDialog('Code erneuern?', 'Die Gruppe bekommt einen neuen Code, mit dem alten kann niemand mehr etwas sehen oder hochladen. Alle Spiele ziehen mit um. Die anderen Mitglieder müssen danach mit einer neuen Einladung von dir einmal neu beitreten – ihre Spiele bleiben auf ihren Handys und kommen dann wieder mit. Noch offene Einladungen gelten nicht mehr.', { ok: 'Code erneuern' }))) return;
+        const btn = e.currentTarget;
+        btn.disabled = true; btn.textContent = '🔄 Erneuere …';
+        try { const c = await renewGroup(); toast(`☁️ Neuer Code ${showCode(c)} – jetzt Einladungen verschicken`, 4000); } catch (err) { toast(`☁️ ${err.message}`, 5000); }
+        redraw();
+      },
+    }, '🔄 Code erneuern (alten ungültig machen)') : null,
     h('button', {
       class: 'btn ghost', onclick: async () => {
         if (!(await confirmDialog('Gruppe verlassen?', 'Der automatische Abgleich hört auf. Alle Spiele auf diesem Handy bleiben erhalten – auch die von den anderen.' + (canShareCode() ? ' Du kannst jederzeit mit dem Code wieder beitreten.' : ' Zum Wiederkommen brauchst du den Code vom Gründer.'), { ok: 'Verlassen' }))) return;

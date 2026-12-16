@@ -47,9 +47,13 @@ export function planGroupSync(localMatches, index) {
 
 const base = (code) => `${FIREBASE_DB_URL.replace(/\/+$/, '')}/gruppen/${code}`;
 
+// Kein Zugriff: Code erneuert, Gruppe geschlossen – oder (bei der Einrichtung) Firebase-Regeln fehlen
+const NO_ACCESS = 'Kein Zugriff auf die Gruppe – wurde der Code erneuert? Hol dir eine neue Einladung vom Gründer und tritt neu bei (deine Spiele bleiben)';
+const noAccess = (e) => /^Kein Zugriff/.test(e.message);
+
 async function req(url, method, body) {
   const res = await fetch(url, { method, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
-  if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Zugriff verweigert – Gruppe unbekannt oder Firebase-Regeln fehlen (siehe Anleitung)' : `Online-Dienst antwortet mit ${res.status}`);
+  if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? NO_ACCESS : `Online-Dienst antwortet mit ${res.status}`);
   return res.json();
 }
 
@@ -134,7 +138,7 @@ export async function autoGroupSync(notify = notifyFn) {
     const got = r ? r.added + r.updated : 0;
     if (got) notify(`☁️ ${got} ${got === 1 ? 'Spiel' : 'Spiele'} aus der Gruppe übernommen${r.newPlayers.length ? ` · neu: ${r.newPlayers.join(', ')}` : ''}`);
   } catch (e) {
-    if (!errorShown && /Zugriff verweigert/.test(e.message)) { errorShown = true; notify(`☁️ ${e.message}`); }
+    if (!errorShown && noAccess(e)) { errorShown = true; notify(`☁️ ${e.message}`); }
     else console.warn('Gruppen-Abgleich', e.message);
   }
 }
@@ -191,7 +195,7 @@ export async function foundGroup(name = '') {
   try {
     await req(`${base(code)}.json`, 'PATCH', { 'cfg/ok': true, 'cfg/k': key, 'cfg/share': 'founder', ...(cleanGroupName(name) ? { 'cfg/name': cleanGroupName(name) } : {}) });
   } catch (e) {
-    if (/Zugriff verweigert/.test(e.message)) throw new Error('Gründer-Schlüssel stimmt nicht');
+    if (noAccess(e)) throw new Error('Gründer-Schlüssel stimmt nicht');
     throw e;
   }
   updateSettings({ groupCode: code, groupShare: 'founder', groupName: cleanGroupName(name), groupLast: null });
@@ -200,10 +204,13 @@ export async function foundGroup(name = '') {
 
 /** Einer Gruppe beitreten: prüft, dass es sie gibt. */
 export async function joinGroup(input) {
+  const raw = String(input || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (raw.length === INVITE_LENGTH) return joinWithInvite(raw);
   const code = normCode(input);
-  if (!code) throw new Error('Der Code hat 8 Zeichen (Buchstaben und Ziffern), z. B. K7P2-QX9M');
-  const s = await req(`${base(code)}/cfg/share.json`, 'GET');
-  if (!s) throw new Error('Diese Gruppe gibt es nicht – Code prüfen');
+  if (!code) throw new Error('Bitte die Einladung (10 Zeichen) oder den Gruppen-Code (8 Zeichen) eingeben');
+  let s = null;
+  try { s = await req(`${base(code)}/cfg/share.json`, 'GET'); } catch (e) { if (!noAccess(e)) throw e; }
+  if (!s) throw new Error('Diese Gruppe gibt es nicht (mehr) – Code prüfen oder eine neue Einladung holen');
   updateSettings({ groupCode: code, groupShare: s, groupName: '', groupLast: null });
   await refreshShare(code); // holt den Namen
   return code;
@@ -237,4 +244,55 @@ export async function setGroupName(name) {
   const n = cleanGroupName(name);
   await req(`${base(code)}.json`, 'PATCH', { 'cfg/name': n || null });
   updateSettings({ groupName: n });
+}
+
+// ---------- Einmal-Einladungen und Code erneuern ----------
+// /einladungen/<10 Zeichen> = { g: Gruppen-Code, k: Gründer-Schlüssel, t: Zeitpunkt }. Lesbar ist nur g, und nur
+// 7 Tage lang; nach dem Beitreten wird die Einladung gelöscht – weitergeleitet nützt sie also nichts mehr.
+// Anlegen nur mit Gründer-Schlüssel (Firebase-Regeln). Der eigentliche Gruppen-Code taucht so nirgends auf.
+
+export const INVITE_LENGTH = 10;
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const invBase = () => `${FIREBASE_DB_URL.replace(/\/+$/, '')}/einladungen`;
+
+/** Anzeige einer Einladung: „K7P2Q-X9MAB“. */
+export const showInvite = (c) => (c ? `${c.slice(0, 5)}-${c.slice(5)}` : '');
+
+/** Gründer: neue Einmal-Einladung für die aktuelle Gruppe. Gibt den Einladungs-Code zurück. */
+export async function createInvite() {
+  const code = groupCode();
+  const key = getSettings().groupFounderKey;
+  if (!code || !key) throw new Error('Einladen kann nur der Gründer');
+  const inv = [...crypto.getRandomValues(new Uint8Array(INVITE_LENGTH))].map((x) => ALPHABET[x % ALPHABET.length]).join('');
+  await req(`${invBase()}/${inv}.json`, 'PUT', { g: code, k: key, t: { '.sv': 'timestamp' } });
+  return inv;
+}
+
+/** Mit Einladung beitreten: Gruppe holen, beitreten, Einladung entwerten. */
+async function joinWithInvite(inv) {
+  let code = null;
+  try { code = await req(`${invBase()}/${inv}/g.json`, 'GET'); } catch (e) { if (!noAccess(e)) throw e; }
+  if (!code) throw new Error('Diese Einladung gilt nicht (mehr) – schon benutzt oder älter als 7 Tage. Bitte eine neue anfordern');
+  const joined = await joinGroup(code);
+  try { await req(`${invBase()}/${inv}.json`, 'DELETE'); } catch { /* schon entwertet */ }
+  return joined;
+}
+
+/**
+ * Gründer: Code erneuern. Neue Gruppe mit gleichem Namen und gleicher Weitergabe, alle Spiele dieses Handys
+ * ziehen hinein; die alte Gruppe wird geschlossen (danach kein Lesen und Schreiben mehr mit dem alten Code).
+ * Die anderen treten mit einer neuen Einladung bei – ihre Spiele bleiben auf ihren Handys und kommen dann mit.
+ */
+export async function renewGroup() {
+  const old = groupCode();
+  const key = getSettings().groupFounderKey;
+  if (!old || !key) throw new Error('Erneuern kann nur der Gründer');
+  await syncGroup(); // erst alles holen, was in der alten Gruppe liegt
+  const code = newCode();
+  const name = groupName();
+  await req(`${base(code)}.json`, 'PATCH', { 'cfg/ok': true, 'cfg/k': key, 'cfg/share': shareMode(), ...(name ? { 'cfg/name': name } : {}) });
+  updateSettings({ groupCode: code, groupLast: null });
+  await syncGroup(); // alles in die neue Gruppe hochladen
+  await req(`${base(old)}.json`, 'PATCH', { 'cfg/zu': key }); // alte Gruppe schließen
+  return code;
 }
