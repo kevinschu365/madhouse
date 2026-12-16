@@ -3,6 +3,7 @@
 
 import * as M from './match.js';
 import { lsSet, saveMatchWithThrows } from '../core/storage.js';
+import { groupSyncAfterMatch } from '../core/groupSync.js';
 import { announceDart, announceTurn, announceParts, speechHelpers } from '../audio/speech.js';
 import { hitLabel } from '../core/board.js';
 import { postMatch } from '../core/live.js';
@@ -142,6 +143,7 @@ export class GameSession {
       // Statistik schreiben – die Spiele kommen später gezielt über „Turnier-Spiele übernehmen“ bzw. den Abgleich.
       if (this.match.liveBoard && this.match.tournament) { postMatch(this.match).catch(() => {}); return; }
       await saveMatchWithThrows(this.match, M.throwRows(this.match));
+      if (this.match.status !== 'running') groupSyncAfterMatch(); // ☁️ Gruppe online: gleich hochladen
     } catch (e) {
       console.warn('Speichern in IndexedDB fehlgeschlagen', e);
       this.emit('error', { message: 'Speichern fehlgeschlagen' });

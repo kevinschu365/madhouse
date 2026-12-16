@@ -4,7 +4,7 @@
 // Eine neue Version wird beim Installieren vollständig und frisch vom Server geholt (am Browser-Cache vorbei);
 // sobald sie aktiv ist, lädt die App einmal neu (src/app.js).
 // Bei jeder Veröffentlichung VERSION erhöhen und neue Dateien in FILES eintragen.
-const VERSION = 'madhouse-v1.49.1';
+const VERSION = 'madhouse-v1.50.0';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest', './anleitung.html', './anleitung.pdf',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg',
@@ -14,7 +14,7 @@ const FILES = [
   './src/game/match.js', './src/game/session.js', './src/game/bot.js',
   './src/rules/checkout.js', './src/rules/index.js', './src/rules/x01.js',
   './src/rules/cricket.js', './src/rules/training.js', './src/rules/checkoutDrills.js', './src/rules/partyGames.js', './src/rules/moreGames.js',
-  './src/stats/stats.js', './src/stats/progress.js', './src/stats/coach.js', './src/stats/doubleGoals.js', './src/stats/yearRecap.js', './src/core/trainingPlan.js', './src/ui/trainingPlanView.js', './src/core/sync.js', './src/core/tournament.js', './src/core/live.js', './src/core/cloud.js', './src/ui/tournamentView.js', './src/ui/tourExport.js',
+  './src/stats/stats.js', './src/stats/progress.js', './src/stats/coach.js', './src/stats/doubleGoals.js', './src/stats/yearRecap.js', './src/core/trainingPlan.js', './src/ui/trainingPlanView.js', './src/core/sync.js', './src/core/groupSync.js', './src/core/tournament.js', './src/core/live.js', './src/core/cloud.js', './src/ui/tournamentView.js', './src/ui/tourExport.js',
   './src/ui/celebrate.js', './src/ui/shareCard.js', './src/ui/recapSheet.js', './src/ui/syncUi.js',
   './src/ui/boardSvg.js', './src/ui/camView.js', './src/ui/dom.js', './src/ui/matchDetail.js', './src/ui/chart.js',
   './src/ui/screens/calibrate.js', './src/ui/screens/game.js', './src/ui/screens/home.js', './src/ui/screens/players.js',

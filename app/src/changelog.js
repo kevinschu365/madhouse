@@ -8,6 +8,19 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.50.0',
+    date: '16.12.2026',
+    items: [
+      '☁️ Neu: Gruppe online – automatischer Abgleich übers Internet. Alle Handys mit demselben Gruppen-Code haben dieselben Spiele: Spielst du auf deinem Handy gegen Nils, ist das Spiel kurz danach auch auf seinem',
+      'Jeder sieht auf seinem Handy seine richtige Statistik: Average, Doppelquote, Trefferbild, Rekorde und Meilensteine werden wie beim Datei-Abgleich aus den Würfen neu berechnet. Spieler werden über ihre Nummer bzw. beim ersten Mal über den Namen erkannt',
+      'Abgeglichen wird nach jedem Spiel, beim Öffnen der App, wenn sie wieder nach vorne kommt und alle 4 Minuten. Ohne Netz bleibt alles hier und wird später nachgeschickt. Kommen neue Spiele, zeigt die App kurz „☁️ … aus der Gruppe übernommen“',
+      'Es wird nur zusammengeführt, nie etwas gelöscht. Beim ersten Mal gehen alle bisherigen Spiele in die Gruppe – der große Abgleich passiert also von selbst. Laufende Spiele und Spiele gegen den Computer bleiben auf dem Handy',
+      'Gründen kann nur, wer den Gründer-Schlüssel hat (Einstellungen › Abgleich & Sicherung › ☁️ Gruppe online › „Ich bin Gründer“). Ohne Schlüssel lehnt der Online-Dienst neue Gruppen ab – es entstehen keine wilden Gruppen',
+      'Der Gründer stellt ein, wer den Code sehen und verschicken darf: „Nur ich“ (Standard) oder „Alle“. Bei „Nur ich“ sehen die anderen nur „Du bist in der Gruppe“. Alle anderen tippen „Gruppe beitreten“ und geben den Code ein – ein falscher Code wird erkannt. „Gruppe verlassen“ beendet den Abgleich, deine Spiele bleiben',
+      'Der Abgleich per Datei (AirDrop, WhatsApp) geht weiterhin',
+    ],
+  },
+  {
     version: '1.49.1',
     date: '16.12.2026',
     items: [

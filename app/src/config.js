@@ -32,7 +32,7 @@ export const BRAND = {
   </svg>`,
 };
 
-export const APP_VERSION = '1.49.1';
+export const APP_VERSION = '1.50.0';
 
 // Online-Turnier (optional): Adresse der eigenen Firebase Realtime Database, z. B.
 // 'https://madhouse-darts-default-rtdb.europe-west1.firebasedatabase.app'. Leer = nur Turnier im WLAN (QR-Code).

@@ -19,6 +19,8 @@ import * as records from './ui/screens/records.js';
 import * as milestones from './ui/screens/milestones.js';
 import * as dartwissen from './ui/screens/dartwissen.js';
 import { camera } from './vision/camera.js';
+import { startGroupSync } from './core/groupSync.js';
+import { toast } from './ui/dom.js';
 
 const SCREENS = { home, players, setup, game, stats, settings, calibrate, training, help, tournament, board, live, watch, records, milestones, dartwissen };
 
@@ -79,6 +81,8 @@ else if (qs.get('zuschauer')) { lsSet('liveBoard', null); nav.go('watch'); }
 else if (qrBoard > 0) { lsSet('liveBoard', qrBoard); nav.go('board'); }
 else if (qs.get('live')) { lsSet('liveBoard', null); nav.go('board'); } // Beitreten ohne Board: erstes freies Board
 else nav.go('home');
+// ☁️ Gruppe online: automatisch abgleichen (nicht auf Fernseher und Zuschauer-Seite)
+if (!qs.get('tv') && !qs.get('zuschauer') && !takeover) startGroupSync((text) => toast(text, 3500));
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Neue Version aktiv (sw.js) -> einmal neu laden, damit nie alte und neue Dateien zusammen laufen.

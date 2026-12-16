@@ -1,4 +1,4 @@
-import { h, toast, confirmDialog } from '../dom.js';
+import { h, toast, confirmDialog, promptDialog } from '../dom.js';
 import { getSettings, updateSettings, reloadSettings, getPlayers, displayName, setStreakShield } from '../../core/settings.js';
 import { availableVoices, unlock, speechSupported, announceTurn, say, t, voiceLangOf, SPEECH_LANGS, QUIP_RATES, TAUNT_LEVELS } from '../../audio/speech.js';
 import { INTRO_MODES } from '../../audio/intro.js';
@@ -9,6 +9,8 @@ import { showChangelog } from '../../changelog.js';
 import { offerSync, syncImportButton } from '../syncUi.js';
 import { importSync, SYNC_FORMAT } from '../../core/sync.js';
 import { listCameras } from '../../vision/camera.js';
+import { groupCode, syncGroup, setGroupCode, isFounder, shareMode, canShareCode, foundGroup, joinGroup, setShareMode, setFounderKey } from '../../core/groupSync.js';
+import { showCode, cloudEnabled } from '../../core/cloud.js';
 
 // Menüpunkte der Einstellungen; cards = Überschriften der Karten, die auf der Unterseite erscheinen
 const SECTIONS = [
@@ -16,7 +18,7 @@ const SECTIONS = [
   { id: 'voice', icon: '🔊', title: 'Ansagen & Töne', note: 'Stimme, Dialekt, Sprüche, Warntöne', cards: ['Ansage'] },
   { id: 'camera', icon: '📷', title: 'Kamera & Geräte-Check', note: 'Erkennung, Diagnose, Kalibrierung, Gerät', cards: ['Kamera', 'Geräte-Check'] },
   { id: 'tour', icon: '🏆', title: 'Turnier & Live', note: 'Schreiber, Highlights, Handys, Zeitplan', cards: ['Turnier & Live'] },
-  { id: 'data', icon: '💾', title: 'Abgleich & Sicherung', note: 'Zweites Handy, Sicherung, Daten löschen', cards: ['Handys abgleichen', 'Daten'] },
+  { id: 'data', icon: '💾', title: 'Abgleich & Sicherung', note: 'Zweites Handy, Sicherung, Daten löschen', cards: ['Gruppe online', 'Handys abgleichen', 'Daten'] },
 ];
 
 export function render(root, params, nav) {
@@ -65,6 +67,8 @@ export function render(root, params, nav) {
           h('span', { class: 'name' }, '🧊 Serien-Schutz (Joker)', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Jede Wochen-Medaille bringt einen Joker (höchstens 2). Lässt du einen Spieltag oder eine Woche aus, rettet ein Joker deine Serie. Gilt ab dem Einschalten, nicht rückwirkend.')),
           h('button', { class: `chip ${s.streakShield ? 'on' : ''}`, onclick: () => { setStreakShield(!s.streakShield); toast(!s.streakShield ? '🧊 Serien-Schutz an' : 'Serien-Schutz aus', 1400); draw(); } }, s.streakShield ? 'An' : 'Aus')),
       ),
+
+      cloudEnabled() ? groupCard(draw) : null,
 
       h('div', { class: 'card stack' },
         h('h3', { style: { margin: 0 } }, '📲 Handys abgleichen'),
@@ -281,4 +285,92 @@ function deviceChecks() {
     ['Bildschirm anlassen (Wake Lock)', wakeLockSupported() ? 'vorhanden' : 'fehlt – Auto-Sperre in iOS-Einstellungen auf „Nie“ stellen'],
     ['Prozessorkerne (Schätzung)', String(navigator.hardwareConcurrency || '?')],
   ];
+}
+
+/**
+ * ☁️ Gruppe online: Alle Handys mit demselben Code haben automatisch dieselben Spiele (core/groupSync.js).
+ * Gründen nur mit Gründer-Schlüssel; der Gründer stellt ein, ob alle oder nur er den Code sehen und verschicken.
+ * Beitreten (Code eintippen), jetzt abgleichen, verlassen. Lokale Spiele bleiben immer.
+ */
+function groupCard(redraw) {
+  const code = groupCode();
+  const s = getSettings();
+  const last = s.groupLast;
+  const status = h('div', { class: 'dim', style: { fontSize: '14px' } },
+    last ? `Zuletzt abgeglichen: ${new Date(last.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${last.sent} gesendet · ${last.added + last.updated} geholt` : '');
+  const run = async (btn) => {
+    if (btn) { btn.disabled = true; btn.textContent = '☁️ Gleiche ab …'; }
+    try {
+      const r = await syncGroup();
+      toast(r ? `☁️ Abgleich fertig: ${r.sent} gesendet, ${r.added + r.updated} geholt${r.newPlayers.length ? ` · neu: ${r.newPlayers.join(', ')}` : ''}` : 'Keine Gruppe', 3500);
+    } catch (e) {
+      toast(`☁️ ${e.message}`, 5000);
+    }
+    redraw();
+  };
+  const after = async (c, text) => { toast(`☁️ ${text} ${showCode(c)} – erster Abgleich läuft …`, 2500); redraw(); await run(null); };
+  const keyButton = h('button', {
+    class: 'btn ghost', style: { minHeight: '40px', fontSize: '14px' }, onclick: async () => {
+      const v = await promptDialog(isFounder() ? 'Gründer-Schlüssel ändern (leer = entfernen)' : 'Gründer-Schlüssel eingeben', s.groupFounderKey || '', { ok: 'Speichern', placeholder: 'Schlüssel' });
+      if (v == null) return;
+      try { await setFounderKey(v); } catch (e) { toast(`🔑 ${e.message}`, 3500); return; }
+      toast(v.trim() ? '🔑 Gründer-Schlüssel stimmt – du kannst Gruppen gründen' : 'Gründer-Schlüssel entfernt', 2200);
+      redraw();
+    },
+  }, isFounder() ? '🔑 Gründer-Schlüssel ändern' : '🔑 Ich bin Gründer (Schlüssel eingeben)');
+
+  if (!code) {
+    return h('div', { class: 'card stack' },
+      h('h3', { style: { margin: 0 } }, '☁️ Gruppe online'),
+      h('p', { class: 'dim', style: { margin: 0, fontSize: '14px' } }, 'Automatischer Abgleich übers Internet: Alle Handys in derselben Gruppe haben dieselben Spiele – nach jedem Spiel, beim Öffnen und alle paar Minuten, solange die App offen ist. Jeder sieht auf seinem Handy seine richtige Statistik (Average, Doppelquote, Trefferbild …). Es wird nur zusammengeführt, nie etwas gelöscht. Ohne Netz wird später nachgeschickt.'),
+      h('button', {
+        class: 'btn primary', onclick: async () => {
+          const v = await promptDialog('Gruppe beitreten', '', { ok: 'Beitreten', placeholder: 'Code, z. B. K7P2-QX9M' });
+          if (v == null) return;
+          try { await after(await joinGroup(v), 'Gruppe'); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
+        },
+      }, '🔑 Gruppe beitreten (Code eingeben)'),
+      isFounder() ? h('button', {
+        class: 'btn', onclick: async () => {
+          try { await after(await foundGroup(), 'Neue Gruppe'); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
+        },
+      }, '➕ Neue Gruppe gründen') : null,
+      keyButton,
+    );
+  }
+  const shareText = `Madhouse-Gruppe: In der App unter Einstellungen › Abgleich & Sicherung › ☁️ Gruppe beitreten und diesen Code eingeben: ${showCode(code)}`;
+  const mode = shareMode();
+  return h('div', { class: 'card stack' },
+    h('h3', { style: { margin: 0 } }, '☁️ Gruppe online'),
+    canShareCode()
+      ? h('div', { style: { fontSize: '30px', fontWeight: 800, letterSpacing: '2px', textAlign: 'center' } }, showCode(code))
+      : h('div', { class: 'dim', style: { textAlign: 'center', fontSize: '15px' } }, '✅ Du bist in der Gruppe. Neue Mitspieler bekommen den Code vom Gründer.'),
+    h('p', { class: 'dim', style: { margin: 0, fontSize: '14px' } }, 'Abgleich läuft automatisch (nach jedem Spiel, beim Öffnen, alle paar Minuten).' + (canShareCode() ? ' Code nur Mitspielern geben – wer ihn kennt, sieht die Spiele der Gruppe.' : '')),
+    status,
+    h('button', { class: 'btn primary', onclick: (e) => run(e.currentTarget) }, '🔄 Jetzt abgleichen'),
+    canShareCode() ? h('button', {
+      class: 'btn', onclick: async () => {
+        if (navigator.share) { try { await navigator.share({ text: shareText }); } catch { /* abgebrochen */ } return; }
+        try { await navigator.clipboard.writeText(shareText); toast('Code kopiert', 1500); } catch { toast(showCode(code), 4000); }
+      },
+    }, '📤 Code an Mitspieler schicken') : null,
+    // Nur der Gründer: wer darf den Code sehen und weitergeben?
+    isFounder() ? h('div', { class: 'list-item' },
+      h('span', { class: 'name' }, 'Code weitergeben', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Nur ich: die anderen sehen den Code nicht und können ihn nicht verschicken. Alle: jedes Mitglied kann neue Mitspieler einladen.')),
+      h('div', { class: 'chips' }, [['founder', 'Nur ich'], ['all', 'Alle']].map(([k, l]) => h('button', {
+        class: `chip ${mode === k ? 'on' : ''}`,
+        onclick: async () => {
+          try { await setShareMode(k); toast(k === 'all' ? 'Alle dürfen den Code weitergeben' : 'Nur du gibst den Code weiter', 1800); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
+          redraw();
+        },
+      }, l)))) : null,
+    h('button', {
+      class: 'btn ghost', onclick: async () => {
+        if (!(await confirmDialog('Gruppe verlassen?', 'Der automatische Abgleich hört auf. Alle Spiele auf diesem Handy bleiben erhalten – auch die von den anderen.' + (canShareCode() ? ' Du kannst jederzeit mit dem Code wieder beitreten.' : ' Zum Wiederkommen brauchst du den Code vom Gründer.'), { ok: 'Verlassen' }))) return;
+        setGroupCode(null);
+        toast('Gruppe verlassen – deine Spiele bleiben', 2500);
+        redraw();
+      },
+    }, 'Gruppe verlassen'),
+  );
 }

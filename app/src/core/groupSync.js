@@ -1,0 +1,218 @@
+// Gruppen-Abgleich online (Firebase, wie das Online-Turnier): Alle Handys mit demselben Gruppen-Code haben
+// automatisch dieselben Spiele – und damit jeder auf seinem Handy die richtige Statistik (Average, Doppelquote,
+// Trefferbild …), denn die wird wie beim Datei-Abgleich aus den Würfen der Matches neu berechnet.
+//
+// Ablage: /gruppen/<CODE>/m/<MatchId> = JSON-Text { m: Match, p: [Spieler darin] }
+//         /gruppen/<CODE>/i/<MatchId> = updatedAt (kleines Verzeichnis, damit nur Neues geladen wird)
+//
+// Ablauf (beim Öffnen, wenn die App wieder nach vorne kommt, alle paar Minuten und nach jedem Spiel):
+//  1. Verzeichnis holen.  2. Eigene Spiele hochladen, die online fehlen oder älter sind.
+//  3. Spiele holen, die hier fehlen oder älter sind, und ZUSAMMENFÜHREN (core/sync.js: planMerge/importSync).
+// Es wird nie etwas gelöscht – weder hier noch online. Ohne Netz bleibt alles lokal und geht beim nächsten Mal mit.
+// Laufende Spiele und Spiele gegen den Computer (Training) werden nicht übertragen.
+//
+// Gründen nur mit Gründer-Schlüssel (steht geheim in den Firebase-Regeln): /gruppen/<CODE>/cfg = { ok, k, share }.
+// Ohne gegründete Gruppe (cfg/ok) lehnt Firebase jedes Schreiben ab; die ganze Gruppe löschen geht nicht.
+// share: 'founder' = nur der Gründer sieht und verschickt den Code, 'all' = alle Mitglieder.
+
+import { FIREBASE_DB_URL } from '../config.js';
+import { dbGetAll } from './storage.js';
+import { getPlayers, getSettings, updateSettings } from './settings.js';
+import { importSync, SYNC_FORMAT } from './sync.js';
+import { normCode, newCode } from './cloud.js';
+
+const isBot = (id) => String(id).startsWith('bot:');
+
+/** Gruppen-Code dieses Handys (oder null). */
+export const groupCode = () => (FIREBASE_DB_URL ? normCode(getSettings().groupCode) : null);
+
+/** Wird ein Match übertragen? Beendet/abgebrochen, ohne Computer-Gegner. */
+export const syncable = (m) => m && m.status !== 'running' && !(m.players || []).some(isBot);
+
+/**
+ * Was ist zu tun? (rein, für die Tests)
+ * localMatches: Matches dieses Handys; index: { matchId: updatedAt } online.
+ * Ergebnis: { push: [Matches hochladen], pull: [Match-Kennungen holen] }
+ */
+export function planGroupSync(localMatches, index) {
+  const idx = index || {};
+  const local = new Map(localMatches.map((m) => [m.id, m]));
+  const push = localMatches.filter((m) => syncable(m) && (idx[m.id] || 0) < (m.updatedAt || 0));
+  const pull = Object.entries(idx)
+    .filter(([id, u]) => !id.startsWith('_') && (!local.has(id) || (local.get(id).updatedAt || 0) < u))
+    .map(([id]) => id);
+  return { push, pull };
+}
+
+const base = (code) => `${FIREBASE_DB_URL.replace(/\/+$/, '')}/gruppen/${code}`;
+
+async function req(url, method, body) {
+  const res = await fetch(url, { method, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
+  if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Zugriff verweigert – Gruppe unbekannt oder Firebase-Regeln fehlen (siehe Anleitung)' : `Online-Dienst antwortet mit ${res.status}`);
+  return res.json();
+}
+
+/** Mehrere Promises mit begrenzter Gleichzeitigkeit. */
+async function pool(items, n, fn) {
+  const out = [];
+  let i = 0;
+  const run = async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
+  return out;
+}
+
+let running = null;
+let again = false;
+
+/**
+ * Einmal abgleichen. Gibt { sent, added, updated, newPlayers } zurück oder wirft bei Netz-/Regel-Fehlern.
+ * Läuft schon ein Abgleich, wird danach genau einer nachgeschoben (nichts geht verloren, nichts doppelt).
+ */
+export function syncGroup() {
+  if (running) { again = true; return running; }
+  running = (async () => {
+    try {
+      let r;
+      do { again = false; r = await syncOnce(); } while (again);
+      return r;
+    } finally { running = null; }
+  })();
+  return running;
+}
+
+async function syncOnce() {
+  const code = groupCode();
+  if (!code) return null;
+  const index = (await req(`${base(code)}/i.json`, 'GET')) || {};
+  const plan = planGroupSync(await dbGetAll('matches'), index);
+  // Hochladen: in Paketen, Match und Verzeichnis-Eintrag in einem Schreibvorgang
+  const players = getPlayers();
+  for (let k = 0; k < plan.push.length; k += 10) {
+    const patch = {};
+    for (const m of plan.push.slice(k, k + 10)) {
+      patch[`m/${m.id}`] = JSON.stringify({ m, p: players.filter((p) => m.players.includes(p.id)) });
+      patch[`i/${m.id}`] = m.updatedAt || Date.now();
+    }
+    await req(`${base(code)}.json`, 'PATCH', patch);
+  }
+  // Holen und zusammenführen (wie eine Abgleich-Datei – Spieler über Nummer bzw. Namen, Neueres gewinnt)
+  let res = { added: 0, updated: 0, newPlayers: [] };
+  if (plan.pull.length) {
+    const got = (await pool(plan.pull, 6, async (id) => {
+      const s = await req(`${base(code)}/m/${id}.json`, 'GET');
+      try { return typeof s === 'string' ? JSON.parse(s) : null; } catch { return null; }
+    })).filter((x) => x && x.m && Array.isArray(x.m.players));
+    const seen = new Map();
+    for (const x of got) for (const p of x.p || []) if (p && p.id && !seen.has(p.id)) seen.set(p.id, p);
+    res = await importSync({ format: SYNC_FORMAT, players: [...seen.values()], matches: got.map((x) => x.m) });
+  }
+  await refreshShare(code);
+  const r = { sent: plan.push.length, added: res.added, updated: res.updated, newPlayers: res.newPlayers || [], at: Date.now() };
+  updateSettings({ groupLast: { at: r.at, sent: r.sent, added: r.added, updated: r.updated } });
+  return r;
+}
+
+/** Gruppe einstellen (Code normalisiert) oder verlassen (null). Lokale Spiele bleiben immer erhalten. */
+export function setGroupCode(code) {
+  updateSettings({ groupCode: code ? normCode(code) : null, groupLast: null });
+}
+
+let errorShown = false;
+let timer = null;
+let notifyFn = () => {};
+
+/**
+ * Automatisch im Hintergrund abgleichen (leise). Meldet sich nur, wenn neue Spiele kamen – oder einmal pro
+ * App-Start, wenn der Online-Dienst den Zugriff verweigert (fehlende Regeln). Netz-Aussetzer bleiben still.
+ * notify(text): Anzeige (toast), von außen übergeben, damit dieses Modul ohne Oberfläche testbar bleibt.
+ */
+export async function autoGroupSync(notify = notifyFn) {
+  if (!groupCode() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  try {
+    const r = await syncGroup();
+    const got = r ? r.added + r.updated : 0;
+    if (got) notify(`☁️ ${got} ${got === 1 ? 'Spiel' : 'Spiele'} aus der Gruppe übernommen${r.newPlayers.length ? ` · neu: ${r.newPlayers.join(', ')}` : ''}`);
+  } catch (e) {
+    if (!errorShown && /Zugriff verweigert/.test(e.message)) { errorShown = true; notify(`☁️ ${e.message}`); }
+    else console.warn('Gruppen-Abgleich', e.message);
+  }
+}
+
+/** Beim App-Start einmal aufrufen: gleich, beim Zurückkommen in die App und alle 4 Minuten abgleichen. */
+export function startGroupSync(notify) {
+  if (timer) return;
+  if (notify) notifyFn = notify;
+  const go = () => { if (document.visibilityState === 'visible') autoGroupSync(notify); };
+  setTimeout(go, 1500);
+  document.addEventListener('visibilitychange', go);
+  window.addEventListener('online', go);
+  timer = setInterval(go, 4 * 60 * 1000);
+}
+
+/** Nach einem beendeten/abgebrochenen Spiel: kurz danach hochladen (game/session.js). */
+export function groupSyncAfterMatch() {
+  if (groupCode()) setTimeout(() => autoGroupSync(), 800);
+}
+
+// ---------- Gründen und Weitergabe ----------
+
+/** Hat dieses Handy einen Gründer-Schlüssel? (Wer ihn hat, darf gründen und die Weitergabe einstellen.) */
+export const isFounder = () => !!getSettings().groupFounderKey;
+
+/** Wer darf den Code sehen/verschicken? 'founder' (Standard) oder 'all' – zuletzt online gelesener Stand. */
+export const shareMode = () => (getSettings().groupShare === 'all' ? 'all' : 'founder');
+
+/** Darf dieses Handy den Code sehen und verschicken? */
+export const canShareCode = () => isFounder() || shareMode() === 'all';
+
+async function refreshShare(code) {
+  const s = await req(`${base(code)}/cfg/share.json`, 'GET');
+  if (s && s !== getSettings().groupShare) updateSettings({ groupShare: s });
+  return s;
+}
+
+/** Neue Gruppe gründen (nur mit Gründer-Schlüssel). Gibt den Code zurück. */
+export async function foundGroup() {
+  const key = getSettings().groupFounderKey;
+  if (!key) throw new Error('Gründen geht nur mit Gründer-Schlüssel');
+  const code = newCode();
+  try {
+    await req(`${base(code)}.json`, 'PATCH', { 'cfg/ok': true, 'cfg/k': key, 'cfg/share': 'founder' });
+  } catch (e) {
+    if (/Zugriff verweigert/.test(e.message)) throw new Error('Gründer-Schlüssel stimmt nicht');
+    throw e;
+  }
+  updateSettings({ groupCode: code, groupShare: 'founder', groupLast: null });
+  return code;
+}
+
+/** Einer Gruppe beitreten: prüft, dass es sie gibt. */
+export async function joinGroup(input) {
+  const code = normCode(input);
+  if (!code) throw new Error('Der Code hat 8 Zeichen (Buchstaben und Ziffern), z. B. K7P2-QX9M');
+  const s = await req(`${base(code)}/cfg/share.json`, 'GET');
+  if (!s) throw new Error('Diese Gruppe gibt es nicht – Code prüfen');
+  updateSettings({ groupCode: code, groupShare: s, groupLast: null });
+  return code;
+}
+
+/** Gründer: einstellen, wer den Code weitergeben darf ('founder' | 'all'). */
+export async function setShareMode(mode) {
+  const code = groupCode();
+  if (!code || !isFounder()) return;
+  await req(`${base(code)}.json`, 'PATCH', { 'cfg/share': mode === 'all' ? 'all' : 'founder' });
+  updateSettings({ groupShare: mode === 'all' ? 'all' : 'founder' });
+}
+
+/**
+ * Gründer-Schlüssel auf diesem Handy speichern (leer = entfernen). Wird vorher bei Firebase geprüft:
+ * /schluessel/<KEY> ist nur mit dem richtigen Schlüssel lesbar (steht in den Regeln, sonst nirgends).
+ */
+export async function setFounderKey(key) {
+  const k = key ? String(key).toUpperCase().replace(/[^A-Z0-9]/g, '') : ''; // Groß-/Kleinschreibung und Bindestriche egal
+  if (k) {
+    const res = await fetch(`${FIREBASE_DB_URL.replace(/\/+$/, '')}/schluessel/${encodeURIComponent(k)}.json`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Gründer-Schlüssel stimmt nicht' : `Online-Dienst antwortet mit ${res.status}`);
+  }
+  updateSettings({ groupFounderKey: k || null });
+}
