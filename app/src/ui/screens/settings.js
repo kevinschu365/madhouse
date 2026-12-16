@@ -394,8 +394,8 @@ function groupCard(redraw) {
     // Gründer: Code erneuern – der alte Code (und jede Weitergabe davon) wird ungültig
     isFounder() ? h('button', {
       class: 'btn ghost', onclick: async (e) => {
+        const btn = e.currentTarget; // vor dem ersten await merken – danach ist currentTarget leer
         if (!(await confirmDialog('Code erneuern?', 'Die Gruppe bekommt einen neuen Code, mit dem alten kann niemand mehr etwas sehen oder hochladen. Alle Spiele ziehen mit um. Die anderen Mitglieder müssen danach mit einer neuen Einladung von dir einmal neu beitreten – ihre Spiele bleiben auf ihren Handys und kommen dann wieder mit. Noch offene Einladungen gelten nicht mehr.', { ok: 'Code erneuern' }))) return;
-        const btn = e.currentTarget;
         btn.disabled = true; btn.textContent = '🔄 Erneuere …';
         try { const c = await renewGroup(); toast(`☁️ Neuer Code ${showCode(c)} – jetzt Einladungen verschicken`, 4000); } catch (err) { toast(`☁️ ${err.message}`, 5000); }
         redraw();

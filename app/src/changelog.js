@@ -8,6 +8,13 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.51.1',
+    date: '16.12.2026',
+    items: [
+      'Behoben: „Code erneuern“ tat nach dem Bestätigen nichts – der Code blieb gleich und der alte gültig. Jetzt bekommt die Gruppe wirklich einen neuen Code',
+    ],
+  },
+  {
     version: '1.51.0',
     date: '16.12.2026',
     items: [
