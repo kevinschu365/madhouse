@@ -37,7 +37,8 @@ export const syncable = (m) => m && m.status !== 'running' && !(m.players || [])
 export function planGroupSync(localMatches, index) {
   const idx = index || {};
   const local = new Map(localMatches.map((m) => [m.id, m]));
-  const push = localMatches.filter((m) => syncable(m) && (idx[m.id] || 0) < (m.updatedAt || 0));
+  // Hoch, wenn online fehlend oder älter (auch Spiele ohne Zeitstempel kommen einmal hoch, danach nie wieder)
+  const push = localMatches.filter((m) => syncable(m) && (!(m.id in idx) || idx[m.id] < (m.updatedAt || 0)));
   const pull = Object.entries(idx)
     .filter(([id, u]) => !id.startsWith('_') && (!local.has(id) || (local.get(id).updatedAt || 0) < u))
     .map(([id]) => id);
@@ -91,7 +92,7 @@ async function syncOnce() {
     const patch = {};
     for (const m of plan.push.slice(k, k + 10)) {
       patch[`m/${m.id}`] = JSON.stringify({ m, p: players.filter((p) => m.players.includes(p.id)) });
-      patch[`i/${m.id}`] = m.updatedAt || Date.now();
+      patch[`i/${m.id}`] = m.updatedAt || 0; // gleicher Wert wie hier, sonst würde es endlos neu geladen
     }
     await req(`${base(code)}.json`, 'PATCH', patch);
   }
@@ -114,7 +115,7 @@ async function syncOnce() {
 
 /** Gruppe einstellen (Code normalisiert) oder verlassen (null). Lokale Spiele bleiben immer erhalten. */
 export function setGroupCode(code) {
-  updateSettings({ groupCode: code ? normCode(code) : null, groupLast: null });
+  updateSettings({ groupCode: code ? normCode(code) : null, groupName: '', groupLast: null });
 }
 
 let errorShown = false;
@@ -165,24 +166,35 @@ export const shareMode = () => (getSettings().groupShare === 'all' ? 'all' : 'fo
 /** Darf dieses Handy den Code sehen und verschicken? */
 export const canShareCode = () => isFounder() || shareMode() === 'all';
 
+/** Name der Gruppe (zuletzt online gelesen) oder ''. */
+export const groupName = () => getSettings().groupName || '';
+
+/** Gruppennamen säubern: höchstens 30 Zeichen, ohne Zeilenumbrüche. */
+export const cleanGroupName = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+
+/** Weitergabe-Einstellung und Namen online lesen (der Name stört nie den Abgleich, falls er fehlt). */
 async function refreshShare(code) {
   const s = await req(`${base(code)}/cfg/share.json`, 'GET');
   if (s && s !== getSettings().groupShare) updateSettings({ groupShare: s });
+  try {
+    const n = cleanGroupName(await req(`${base(code)}/cfg/name.json`, 'GET'));
+    if (n !== groupName()) updateSettings({ groupName: n });
+  } catch { /* alter Stand der Regeln: ohne Namen weiter */ }
   return s;
 }
 
 /** Neue Gruppe gründen (nur mit Gründer-Schlüssel). Gibt den Code zurück. */
-export async function foundGroup() {
+export async function foundGroup(name = '') {
   const key = getSettings().groupFounderKey;
   if (!key) throw new Error('Gründen geht nur mit Gründer-Schlüssel');
   const code = newCode();
   try {
-    await req(`${base(code)}.json`, 'PATCH', { 'cfg/ok': true, 'cfg/k': key, 'cfg/share': 'founder' });
+    await req(`${base(code)}.json`, 'PATCH', { 'cfg/ok': true, 'cfg/k': key, 'cfg/share': 'founder', ...(cleanGroupName(name) ? { 'cfg/name': cleanGroupName(name) } : {}) });
   } catch (e) {
     if (/Zugriff verweigert/.test(e.message)) throw new Error('Gründer-Schlüssel stimmt nicht');
     throw e;
   }
-  updateSettings({ groupCode: code, groupShare: 'founder', groupLast: null });
+  updateSettings({ groupCode: code, groupShare: 'founder', groupName: cleanGroupName(name), groupLast: null });
   return code;
 }
 
@@ -192,7 +204,8 @@ export async function joinGroup(input) {
   if (!code) throw new Error('Der Code hat 8 Zeichen (Buchstaben und Ziffern), z. B. K7P2-QX9M');
   const s = await req(`${base(code)}/cfg/share.json`, 'GET');
   if (!s) throw new Error('Diese Gruppe gibt es nicht – Code prüfen');
-  updateSettings({ groupCode: code, groupShare: s, groupLast: null });
+  updateSettings({ groupCode: code, groupShare: s, groupName: '', groupLast: null });
+  await refreshShare(code); // holt den Namen
   return code;
 }
 
@@ -215,4 +228,13 @@ export async function setFounderKey(key) {
     if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Gründer-Schlüssel stimmt nicht' : `Online-Dienst antwortet mit ${res.status}`);
   }
   updateSettings({ groupFounderKey: k || null });
+}
+
+/** Gründer: Gruppe (um)benennen. */
+export async function setGroupName(name) {
+  const code = groupCode();
+  if (!code || !isFounder()) return;
+  const n = cleanGroupName(name);
+  await req(`${base(code)}.json`, 'PATCH', { 'cfg/name': n || null });
+  updateSettings({ groupName: n });
 }

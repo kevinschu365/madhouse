@@ -9,7 +9,7 @@ import { showChangelog } from '../../changelog.js';
 import { offerSync, syncImportButton } from '../syncUi.js';
 import { importSync, SYNC_FORMAT } from '../../core/sync.js';
 import { listCameras } from '../../vision/camera.js';
-import { groupCode, syncGroup, setGroupCode, isFounder, shareMode, canShareCode, foundGroup, joinGroup, setShareMode, setFounderKey } from '../../core/groupSync.js';
+import { groupCode, syncGroup, setGroupCode, isFounder, shareMode, canShareCode, foundGroup, joinGroup, setShareMode, setFounderKey, groupName, cleanGroupName, setGroupName } from '../../core/groupSync.js';
 import { showCode, cloudEnabled } from '../../core/cloud.js';
 
 // Menüpunkte der Einstellungen; cards = Überschriften der Karten, die auf der Unterseite erscheinen
@@ -308,7 +308,7 @@ function groupCard(redraw) {
     }
     redraw();
   };
-  const after = async (c, text) => { toast(`☁️ ${text} ${showCode(c)} – erster Abgleich läuft …`, 2500); redraw(); await run(null); };
+  const after = async (c, text) => { toast(`☁️ ${text} ${groupName() ? `„${groupName()}“` : showCode(c)} – erster Abgleich läuft …`, 2500); redraw(); await run(null); };
   const keyButton = h('button', {
     class: 'btn ghost', style: { minHeight: '40px', fontSize: '14px' }, onclick: async () => {
       const v = await promptDialog(isFounder() ? 'Gründer-Schlüssel ändern (leer = entfernen)' : 'Gründer-Schlüssel eingeben', s.groupFounderKey || '', { ok: 'Speichern', placeholder: 'Schlüssel' });
@@ -332,16 +332,20 @@ function groupCard(redraw) {
       }, '🔑 Gruppe beitreten (Code eingeben)'),
       isFounder() ? h('button', {
         class: 'btn', onclick: async () => {
-          try { await after(await foundGroup(), 'Neue Gruppe'); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
+          const n = await promptDialog('Name der neuen Gruppe', '', { ok: 'Gründen', placeholder: 'z. B. Dartrunde Dienstag' });
+          if (n == null) return;
+          try { await after(await foundGroup(n), 'Neue Gruppe'); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
         },
       }, '➕ Neue Gruppe gründen') : null,
       keyButton,
     );
   }
-  const shareText = `Madhouse-Gruppe: In der App unter Einstellungen › Abgleich & Sicherung › ☁️ Gruppe beitreten und diesen Code eingeben: ${showCode(code)}`;
+  const shareText = `Madhouse-Gruppe${groupName() ? ` „${groupName()}“` : ''}: In der App unter Einstellungen › Abgleich & Sicherung › ☁️ Gruppe beitreten und diesen Code eingeben: ${showCode(code)}`;
   const mode = shareMode();
   return h('div', { class: 'card stack' },
     h('h3', { style: { margin: 0 } }, '☁️ Gruppe online'),
+    groupName() ? h('div', { style: { fontSize: '22px', fontWeight: 800, textAlign: 'center' } }, groupName())
+      : isFounder() ? h('div', { class: 'dim', style: { textAlign: 'center', fontSize: '14px' } }, 'Noch ohne Namen – unten „Gruppe benennen“') : null,
     canShareCode()
       ? h('div', { style: { fontSize: '30px', fontWeight: 800, letterSpacing: '2px', textAlign: 'center' } }, showCode(code))
       : h('div', { class: 'dim', style: { textAlign: 'center', fontSize: '15px' } }, '✅ Du bist in der Gruppe. Neue Mitspieler bekommen den Code vom Gründer.'),
@@ -354,6 +358,15 @@ function groupCard(redraw) {
         try { await navigator.clipboard.writeText(shareText); toast('Code kopiert', 1500); } catch { toast(showCode(code), 4000); }
       },
     }, '📤 Code an Mitspieler schicken') : null,
+    // Nur der Gründer: Namen ändern
+    isFounder() ? h('button', {
+      class: 'btn', onclick: async () => {
+        const n = await promptDialog(groupName() ? 'Gruppe umbenennen' : 'Gruppe benennen', groupName(), { ok: 'Speichern', placeholder: 'z. B. Dartrunde Dienstag' });
+        if (n == null) return;
+        try { await setGroupName(n); toast(cleanGroupName(n) ? `Gruppe heißt jetzt „${cleanGroupName(n)}“` : 'Name entfernt', 2000); } catch (e) { toast(`☁️ ${e.message}`, 4000); }
+        redraw();
+      },
+    }, groupName() ? '✏️ Gruppe umbenennen' : '✏️ Gruppe benennen') : null,
     // Nur der Gründer: wer darf den Code sehen und weitergeben?
     isFounder() ? h('div', { class: 'list-item' },
       h('span', { class: 'name' }, 'Code weitergeben', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Nur ich: die anderen sehen den Code nicht und können ihn nicht verschicken. Alle: jedes Mitglied kann neue Mitspieler einladen.')),

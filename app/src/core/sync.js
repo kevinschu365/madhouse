@@ -101,7 +101,8 @@ export function planMerge(localPlayers, localMatches, data) {
 export async function importSync(data) {
   if (data && data.format === 'madhouse-backup') data = { ...data, format: SYNC_FORMAT, players: (data.local || {}).players || [], showcase: {} };
   if (!data || data.format !== SYNC_FORMAT) throw new Error('Das ist keine Madhouse-Abgleich-Datei.');
-  const plan = planMerge(getPlayers(), await dbGetAll('matches'), data);
+  const local = await dbGetAll('matches');
+  const plan = planMerge(getPlayers(), local, data); // Spielerliste erst nach dem Laden lesen (nichts geht verloren, falls gerade jemand angelegt wurde)
   savePlayers(plan.players);
   let skipped = 0;
   for (const m of plan.save) {

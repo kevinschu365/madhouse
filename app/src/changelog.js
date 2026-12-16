@@ -8,6 +8,14 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.50.1',
+    date: '16.12.2026',
+    items: [
+      '☁️ Gruppen haben jetzt einen Namen (z. B. „Dartrunde Dienstag“): Beim Gründen wird gefragt, der Gründer kann jederzeit umbenennen (☁️ Gruppe online › „Gruppe benennen“). Alle Mitglieder sehen den Namen',
+      'Abgleich verbessert: Sehr alte Spiele ohne Zeitstempel werden nicht mehr bei jedem Abgleich neu geladen, und ein Spieler, der genau während eines Abgleichs angelegt wird, bleibt sicher erhalten',
+    ],
+  },
+  {
     version: '1.50.0',
     date: '16.12.2026',
     items: [
