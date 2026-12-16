@@ -8,6 +8,14 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.48.1',
+    date: '16.12.2026',
+    items: [
+      'Die obere Leiste mit dem Zurück-Pfeil ‹ bleibt jetzt beim Scrollen oben stehen – auf allen Seiten. Kein Hochscrollen mehr, um zurückzukommen',
+      'Kreidetafel „Wusstest du?“: kurze, knackige Fassung jedes Fakts direkt auf der Tafel, der volle Text steht im Dartwissen hinter „📖 Mehr lesen“. Der Titel auf der Tafel steht jetzt ohne Symbol',
+    ],
+  },
+  {
     version: '1.48.0',
     date: '16.12.2026',
     items: [

@@ -124,7 +124,7 @@ function factCardHome(nav) {
   const magnets = h('div', { class: 'magnets' });
   const fill = () => {
     title.textContent = f.title;
-    text.textContent = f.text;
+    text.textContent = f.short || f.text; // Tafel: Kurzfassung, der volle Text steht im Handbuch
     magnets.replaceChildren(
       f.clip ? h('a', { class: 'magnet red', href: f.clip, target: '_blank', rel: 'noopener noreferrer', onclick: (e) => e.stopPropagation() }, '▶ Clip gucken') : null,
       h('button', { class: 'magnet blue', onclick: (e) => { e.stopPropagation(); open(); } }, '📖 Mehr lesen'));
