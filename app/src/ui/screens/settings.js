@@ -42,7 +42,8 @@ export function render(root, params, nav) {
         h('button', { class: 'btn bigtile', onclick: () => nav.go('players', { back: 'settings' }) }, h('span', { class: 'tileicon' }, '👥'), 'Spieler'),
         h('button', { class: 'btn bigtile', onclick: () => nav.go('calibrate', { back: 'settings' }) }, h('span', { class: 'tileicon' }, '📷'), 'Kamera kalibrieren'),
         h('button', { class: 'btn bigtile', onclick: () => nav.go('help', { back: 'settings' }) }, h('span', { class: 'tileicon' }, '📖'), 'Anleitung'),
-        h('button', { class: 'btn bigtile', onclick: () => showChangelog() }, h('span', { class: 'tileicon' }, '🆕'), `Was ist neu?`)),
+        h('button', { class: 'btn bigtile', onclick: () => showChangelog() }, h('span', { class: 'tileicon' }, '🆕'), `Was ist neu?`),
+        h('button', { class: 'btn bigtile', onclick: () => nav.go('dartwissen', { back: 'settings' }) }, h('span', { class: 'tileicon' }, '🧠'), 'Dartwissen')),
 
       h('div', { class: 'card stack' },
         h('h3', { style: { margin: 0 } }, 'Dieses Handy'),
@@ -54,6 +55,11 @@ export function render(root, params, nav) {
         toggle('homeShowWeek', 'Startseite: Aufgaben (Tag und Woche) zeigen'),
         toggle('homeShowProgress', 'Startseite: Fortschritt zeigen'),
         toggle('homeAllPlayers', 'Startseite: alle Spieler zeigen', 'Sonst nur du'),
+        // „Wusstest du?“-Kreidetafel: unten (Standard), oben oder aus – das Handbuch bleibt über das Menü oben erreichbar
+        h('div', { class: 'list-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '8px' } },
+          h('span', { class: 'name' }, '💡 Startseite: „Wusstest du?“-Tafel', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Ein Dart-Fakt pro Tag. Das ganze Handbuch gibt es immer unter 🧠 Dartwissen.')),
+          h('div', { class: 'chips' }, [['bottom', 'Unten'], ['top', 'Oben'], ['off', 'Aus']].map(([k, l]) =>
+            h('button', { class: `chip ${(s.homeFact || 'bottom') === k ? 'on' : ''}`, onclick: () => { updateSettings({ homeFact: k }); draw(); } }, l)))),
         // Serien-Schutz: nur auf Wunsch (Standard aus). Ausschalten nimmt schon gerettete Serien nicht zurück.
         h('div', { class: 'list-item' },
           h('span', { class: 'name' }, '🧊 Serien-Schutz (Joker)', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Jede Wochen-Medaille bringt einen Joker (höchstens 2). Lässt du einen Spieltag oder eine Woche aus, rettet ein Joker deine Serie. Gilt ab dem Einschalten, nicht rückwirkend.')),

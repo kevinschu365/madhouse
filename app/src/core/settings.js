@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = {
   homeAllPlayers: false,     // Startseite: trotzdem alle Spieler zeigen
   homeShowWeek: true,        // Startseite: Karte „Wochenaufgaben“
   homeShowProgress: true,    // Startseite: Karte „Fortschritt“
+  homeFact: 'bottom',        // Startseite: „Wusstest du?“-Kreidetafel – 'bottom' | 'top' | 'off'
   homeCollapsed: {},         // eingeklappte Karten der Startseite: { week, prog }
   voiceURI: null,            // gewählte Stimme (null = automatisch)
   speechRate: 1.0,

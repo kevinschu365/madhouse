@@ -17,6 +17,7 @@ import { showEveningRecap, showYearRecap } from '../recapSheet.js';
 import { recapYears } from '../../stats/yearRecap.js';
 import { liveServer, takeEndedNotice, setCloudCode, setMyBoard, liveActive } from '../../core/live.js';
 import { showCode } from '../../core/cloud.js';
+import { factOfDay, randomFact } from '../../data/dartwissen.js';
 
 export function render(root, params, nav) {
   const active = lsGet('activeMatch', null);
@@ -85,10 +86,14 @@ export function render(root, params, nav) {
   const progress = h('div', { class: 'homeprogress hidden' });
   progressCard(nav).then((parts) => { if (parts) { progress.replaceChildren(...parts); progress.classList.remove('hidden'); } }).catch((e) => console.warn(e));
   eveningSummary().then((parts) => { if (parts) { tonight.replaceChildren(...parts); tonight.classList.remove('hidden'); } }).catch(() => {});
+  // „Wusstest du?“ als Kreidetafel: ein Fakt pro Tag (Wechsel 5 Uhr), 🎲 = anderer Fakt, Tipp öffnet das Handbuch beim Fakt
+  const factPos = getSettings().homeFact || 'bottom';
+  const fact = factPos === 'off' ? null : factCardHome(nav);
   root.appendChild(h('div', { class: 'home' },
     h('div', { class: 'hero' }, h('span', { class: 'logo', html: BRAND.logoSvg }), h('h1', {}, BRAND.name)),
     resume,
     liveCard,
+    factPos === 'top' ? fact : null,
     h('button', { class: 'btn primary', style: { minHeight: '64px', fontSize: '22px' }, onclick: () => nav.go('setup') }, 'Neues Spiel'),
     h('div', { class: 'grid2', style: { gap: '10px' } },
       h('button', { class: 'btn', style: { minHeight: '60px', fontSize: '20px' }, onclick: () => nav.go('training') }, '🎯 Training'),
@@ -104,9 +109,32 @@ export function render(root, params, nav) {
     h('div', { class: 'grid2', style: { gap: '10px' } },
       h('button', { class: 'btn', onclick: () => nav.go('stats') }, '📊 Statistik'),
       h('button', { class: 'btn', onclick: () => nav.go('settings') }, '⚙️ Einstellungen')),
+    factPos === 'bottom' ? fact : null,
     h('p', { class: 'dim', style: { textAlign: 'center', fontSize: '13px', marginTop: '20px' } }, `${BRAND.name} ${APP_VERSION} · Daten bleiben auf diesem Gerät`),
   ));
   showWhatsNewOnce(); // nach einem Update: Checkliste „Neu in dieser Version“
+}
+
+/** Kreidetafel „💡 Wusstest du?“ für die Startseite – unten zwei Magnete: „Clip gucken“ (falls es einen gibt) und „Mehr lesen“. */
+function factCardHome(nav) {
+  let f = factOfDay();
+  const open = () => nav.go('dartwissen', { focus: f.id, back: 'home' });
+  const title = h('h3', {});
+  const text = h('p', {});
+  const magnets = h('div', { class: 'magnets' });
+  const fill = () => {
+    title.textContent = f.title;
+    text.textContent = f.text;
+    magnets.replaceChildren(
+      f.clip ? h('a', { class: 'magnet red', href: f.clip, target: '_blank', rel: 'noopener noreferrer', onclick: (e) => e.stopPropagation() }, '▶ Clip gucken') : null,
+      h('button', { class: 'magnet blue', onclick: (e) => { e.stopPropagation(); open(); } }, '📖 Mehr lesen'));
+  };
+  fill();
+  return h('div', { class: 'chalkcard', role: 'button', tabindex: '0', onclick: open },
+    h('div', { class: 'chalkhead' },
+      h('span', { class: 'chalklabel' }, '💡 Wusstest du?'),
+      h('button', { class: 'chalkdice', title: 'Anderer Fakt', onclick: (e) => { e.stopPropagation(); f = randomFact(f.id); fill(); } }, '🎲')),
+    title, text, magnets);
 }
 
 /**

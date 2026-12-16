@@ -17,9 +17,10 @@ import * as live from './ui/screens/live.js';
 import * as watch from './ui/screens/watch.js';
 import * as records from './ui/screens/records.js';
 import * as milestones from './ui/screens/milestones.js';
+import * as dartwissen from './ui/screens/dartwissen.js';
 import { camera } from './vision/camera.js';
 
-const SCREENS = { home, players, setup, game, stats, settings, calibrate, training, help, tournament, board, live, watch, records, milestones };
+const SCREENS = { home, players, setup, game, stats, settings, calibrate, training, help, tournament, board, live, watch, records, milestones, dartwissen };
 
 function applyBrand() {
   const r = document.documentElement.style;

@@ -8,6 +8,16 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.48.0',
+    date: '16.12.2026',
+    items: [
+      'Neu: 💡 „Wusstest du?“ – unten auf der Startseite steht jetzt eine Kreidetafel mit einem Dart-Fakt pro Tag (wechselt um 5 Uhr früh, auf allen Handys derselbe). 🎲 zeigt sofort einen anderen. Unten zwei Magnete: „▶ Clip gucken“ (YouTube, wenn es einen Clip gibt) und „📖 Mehr lesen“ (öffnet den Fakt im Handbuch)',
+      'Neu: 🧠 Dartwissen (Einstellungen › Dartwissen) – 144 Fakten in zwei Teilen: 🎯 Dartwissen (Geschichte, Rekorde, das Board, Darts in Deutschland) und 🤪 Unnützes Dartwissen (Pannen, Ally Pally und Viecher, Typen, Spitznamen, Mythen, Stimmen der Darts). Kapitel zum Aufklappen, 🎲 für einen Zufallsfakt',
+      'Zu vielen Fakten „▶ Clip ansehen“ (YouTube) und zu jedem „📖 Mehr lesen“ mit der Quelle. Legenden sind als 🧚 Legende markiert',
+      'Die Tafel lässt sich unter Einstellungen › Dieses Handy & Startseite nach oben holen oder ausschalten',
+    ],
+  },
+  {
     version: '1.47.1',
     date: '14.12.2026',
     items: [
