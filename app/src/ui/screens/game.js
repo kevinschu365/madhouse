@@ -3,7 +3,7 @@ import { h, banner, toast, sheet, confirmDialog } from '../dom.js';
 import { createMatch, throwRows, derive } from '../../game/match.js';
 import { GameSession } from '../../game/session.js';
 import { hitLabel, allHits, dartScore } from '../../core/board.js';
-import { checkoutPath, checkoutPaths, turnPlan, possibleDoubles, doubleDartRange, bustDoubleDarts } from '../../rules/checkout.js';
+import { checkoutPath, checkoutPaths, turnPlan, possibleDoubles, doubleDartRange, bustDoubleDarts, doubleSequences } from '../../rules/checkout.js';
 import { boardSvg, hitFromSvgEvent } from '../boardSvg.js';
 import { keepAwake } from '../../core/wakelock.js';
 import { getSettings, updateSettings, isGuestId, getPlayers } from '../../core/settings.js';
@@ -31,6 +31,7 @@ const TWO_DARTS = new Set([...ONE_DART].flatMap((a) => [...ONE_DART].map((b) => 
 
 export function render(root, params, nav) {
   const match = params.match || createMatch(params.setup);
+  if (!params.match && params.finishDart) match.finishDart = true; // Summe: im Finish pro Dart (gilt für dieses Spiel)
   const session = new GameSession(match);
   let useCamera = params.camera ?? (match.camera || false);
   session.match.camera = useCamera;
@@ -53,6 +54,7 @@ export function render(root, params, nav) {
   let inputMode = params.inputMode || match.inputMode || getSettings().inputMode || 'total'; // 'dart' | 'board' | 'total'
   if (inputMode === 'total' && !supportsTotal) inputMode = 'dart';
   session.match.inputMode = inputMode;
+  let baseInput = inputMode; // gewählte Eingabe; inputMode kann im Finish vorübergehend „Pro Dart“ sein (autoFinishInput)
   let typed = '';                                    // Summen-Eingabe
   let padOpen = !useCamera;  // Mit Kamera ist das Zahlenfeld eingeklappt
   let cam = null;            // Kamera-Steuerung (Stufe 3)
@@ -351,16 +353,71 @@ export function render(root, params, nav) {
         }
       }
     }
+    // Auf welche Doppel gingen die Darts aufs Doppel? Steht es fest, wird es eingetragen; sonst kurz gefragt
+    // (Schalter „Nachfragen: Auf welche Doppel?“). Nicht beim Überwerfen und nicht, wenn das Doppel ohnehin klar ist.
+    let doubles = null;
+    const bustTurn = points !== rest && (rest - points < 0 || rest - points === 1);
+    if (session.match.options.doubleOut && doubleDarts > 0 && !bustTurn && !(points === rest && doubleDarts === 1)) {
+      const seqs = doubleSequences(rest, points, darts, doubleDarts, points === rest ? double : null);
+      if (seqs.length === 1) doubles = seqs[0];
+      else if (seqs.length > 1 && getSettings().askDoubleTargets !== false) {
+        doubles = await askDoubleTargets(seqs);
+        if (doubles === undefined) return; // Abbrechen: nichts eintragen
+      }
+    }
     const before = session.state;
     const name = session.match.playerNames;
     typed = '';
     selected = null;
-    const ev = await session.enterTotal(points, darts, doubleDarts, double);
+    const ev = await session.enterTotal(points, darts, doubleDarts, double, doubles);
     if (!ev) return;
     const now = session.state;
     if (!now.finished && now.legOverall === before.legOverall) banner(`${ev.bust ? 'Überworfen' : points}\n${name[now.current]} ist dran`, 1500);
     if (cam) cam.turnClosed();
     drawPad();
+  }
+
+  /**
+   * Summen-Eingabe: Auf welche Doppel? Gefragt wird Dart für Dart (es gibt oft sehr viele Wege – ein Fehlwurf kann
+   * überall landen). Je Dart das Doppel-Feld D1–D20 und Bull: antippbar nur, was mit den bisherigen Antworten noch
+   * möglich ist; das übliche ist umrandet. Steht ein Dart fest, wird er ohne Frage übernommen.
+   * Ergebnis: die Abfolge, null = „Weiß ich nicht“, undefined = Abbrechen.
+   */
+  async function askDoubleTargets(seqs) {
+    let pool = seqs;
+    const n = seqs[0].length;
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const opts = [...new Set(pool.map((q) => q[k]))];
+      let pick = opts[0];
+      if (opts.length > 1) {
+        pick = await askDoubleAt(k, n, out, opts, pool[0][k]);
+        if (pick == null) return pick; // null = weiß ich nicht, undefined = abbrechen
+      }
+      out.push(pick);
+      pool = pool.filter((q) => q[k] === pick);
+    }
+    return out;
+  }
+
+  function askDoubleAt(k, n, before, possible, usual) {
+    const name = (t) => (t === 'BULL' ? 'Bull' : t);
+    return new Promise((resolve) => {
+      let s;
+      const pick = (v) => { resolve(v); s.close(); };
+      const key = (id, label, style = {}) => h('button', {
+        class: `key dblkey${id === usual ? ' usual' : ''}`, disabled: !possible.includes(id), style, onclick: () => pick(id),
+      }, label);
+      s = sheet(h('div', { class: 'stack' },
+        h('h2', {}, n > 1 ? `${k + 1}. Dart aufs Doppel – worauf?` : 'Auf welches Doppel?'),
+        h('p', { class: 'dim', style: { margin: '-6px 0 0', fontSize: '14px' } },
+          before.length ? `Bisher: ${before.map(name).join(' → ')} → ?` : 'Worauf hast du gezielt? Für das Doppel-Trefferbild.'),
+        h('div', { class: 'keys4' }, ...Array.from({ length: 20 }, (_, i) => key(`D${i + 1}`, `D${i + 1}`))),
+        key('BULL', '🎯 Bullseye'),
+        h('button', { class: 'btn ghost', onclick: () => pick(null) }, 'Weiß ich nicht'),
+        h('button', { class: 'btn ghost', onclick: () => pick(undefined) }, 'Abbrechen'),
+      ), { onClose: () => resolve(undefined) });
+    });
   }
 
   /** Auswahl „Darts aufs Doppel“ von min bis max (0–3). Abbrechen = null (nichts wird eingetragen). */
@@ -674,6 +731,7 @@ export function render(root, params, nav) {
 
   session.on((type, data) => {
     if (type === 'next' || type === 'undo' || type === 'correct') updateAverages();
+    if (type === 'next' || type === 'undo') autoFinishInput();
     if (type === 'next') { announceRequire(); checkLiveMilestones(); }
     // Summen-Eingabe: Feld neu aufbauen (Rest-Taste hängt vom Rest des Spielers ab, der dran ist)
     if ((type === 'next' || type === 'undo') && !useCamera && inputMode === 'total') { typed = ''; drawPad(); }
@@ -1088,8 +1146,22 @@ export function render(root, params, nav) {
         useCamera
           ? h('button', { class: 'btn', onclick: () => { s.close(); askManualInput(); } }, '📷 Kamera aus – Handeingabe')
           : h('div', { class: 'seg', style: { gridTemplateColumns: `repeat(${inputs.length}, 1fr)` } }, inputs.map(([k, label]) => h('button', {
-            class: inputMode === k ? 'on' : '', onclick: () => { if (k !== inputMode) { switchToManual(k); toast(`Eingabe: ${label}`, 1200); } fill(); },
+            class: baseInput === k ? 'on' : '', onclick: () => { if (k !== baseInput) { switchToManual(k); autoFinishInput(); toast(`Eingabe: ${label}`, 1200); } fill(); },
           }, label))),
+        // Summen-Eingabe genauer machen: Doppel nachfragen (Standard an) und „Im Finish pro Dart“ für dieses Spiel
+        !useCamera && baseInput === 'total' && x01 ? toggle('askDoubleTargets', 'Nachfragen: Auf welche Doppel?', 'Wenn nicht eindeutig ist, auf welche Doppel du geworfen hast – Dart für Dart. Aus: nur Eindeutiges zählt') : null,
+        !useCamera && baseInput === 'total' && x01 ? h('div', { class: 'list-item' },
+          h('span', { class: 'name' }, 'Im Finish pro Dart', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Sobald ein Dart aufs Doppel gehen kann, jeden Dart einzeln eintippen – danach wieder Summe. Gilt für dieses Spiel')),
+          h('button', {
+            class: `chip ${finishDartOn() ? 'on' : ''}`,
+            onclick: () => {
+              session.match.finishDart = !finishDartOn();
+              updateSettings({ finishDart: session.match.finishDart }); // nächstes Spiel startet mit dieser Wahl
+              session.set(session.match, 'input', {});
+              autoFinishInput();
+              fill();
+            },
+          }, finishDartOn() ? 'An' : 'Aus')) : null,
         useCamera ? h('button', { class: 'btn', onclick: () => { s.close(); cam && cam.recalibrate(); } }, 'Neu kalibrieren') : null,
         useCamera ? toggle('autoAdvance', 'Automatisch weiter, wenn Board leer') : null,
         h('div', { class: 'menusec' }, '📊 Spiel'),
@@ -1246,6 +1318,26 @@ export function render(root, params, nav) {
     ));
   }
 
+  /**
+   * „Im Finish pro Dart“ (je Spieler, Standard aus): Bei Summen-Eingabe schaltet die Tastatur am Anfang einer Aufnahme
+   * auf Pro-Dart um, sobald in dieser Aufnahme ein Dart aufs Doppel gehen kann – danach wieder zurück auf Summe.
+   * So ist jeder Versuch auf jedes Doppel genau erfasst. Gespeichert wird nur „Summe“ als Eingabe des Spiels.
+   */
+  const finishDartOn = () => !!session.match.finishDart;
+  function autoFinishInput() {
+    if (useCamera || baseInput !== 'total' || !supportsTotal || disposed) return;
+    const st = session.state;
+    if (st.finished || st.turnDarts.length || botTurn()) return; // nur am Anfang einer Aufnahme umschalten
+    const want = !!session.match.options.doubleOut && finishDartOn() && bustDoubleDarts(st.turnEval.startRemaining) > 0;
+    const next = want ? 'dart' : 'total';
+    if (next === inputMode) return;
+    inputMode = next;
+    typed = '';
+    selected = null;
+    drawPad();
+    if (want) toast('🎯 Finish – Eingabe pro Dart', 1200);
+  }
+
   function switchToManual(kind) {
     if (cam) { cam.stop(); cam = null; }
     import('../../vision/camera.js').then(({ camera }) => camera.stop()).catch(() => {}); // Kamera freigeben (Akku)
@@ -1253,6 +1345,7 @@ export function render(root, params, nav) {
     inputMode = kind === 'total' && !supportsTotal ? 'dart' : kind;
     session.match.camera = false;
     session.match.inputMode = inputMode;
+    baseInput = inputMode;
     camPanel.replaceChildren();
     alertEl.classList.add('hidden');
     statusEl.classList.add('hidden'); // Statuszeile nur für die Kamera
@@ -1266,6 +1359,7 @@ export function render(root, params, nav) {
   drawPad();
   draw();
   updateAverages();
+  autoFinishInput();
   if (useCamera) startCamera();
   else statusEl.classList.add('hidden'); // Statuszeile nur für die Kamera
 

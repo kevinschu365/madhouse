@@ -8,6 +8,24 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.49.1',
+    date: '16.12.2026',
+    items: [
+      'Eingabe „Scheibe“ im Querformat: Die Dartscheibe füllt jetzt die ganze rechte Hälfte statt höchstens 480 Pixel – am PC-Bildschirm und am Handy quer deutlich größer und leichter zu treffen',
+    ],
+  },
+  {
+    version: '1.49.0',
+    date: '16.12.2026',
+    items: [
+      'Summen-Eingabe, genauere Doppel: Die App rät nicht mehr. Sie rechnet alle Wege durch – auch ungewöhnliche, denn ein Fehlwurf aufs Bull kann in der 10 landen und einer auf D16 in der 12. Nur wenn es wirklich nur einen Weg gibt (z. B. Rest 32, 0 Punkte: dreimal D16), wird das Doppel ohne Frage eingetragen',
+      'Sonst fragt sie Dart für Dart: „1. Dart aufs Doppel – worauf?“ mit dem Doppel-Feld D1–D20 und Bull. Antippbar ist nur, was noch möglich ist, das Übliche ist umrandet. Steht ein Dart fest, wird er übersprungen. „Weiß ich nicht“ trägt ohne Doppel ein',
+      'Damit zählen solche Würfe jetzt auch im Doppel-Trefferbild, bei der Quote je Doppel und für die Doppel-Ziele – bisher fielen sie dort heraus',
+      'Neu: „Im Finish pro Dart“ – für das ganze Spiel: Sobald in einer Aufnahme ein Dart aufs Doppel gehen kann, schaltet die Tastatur auf Pro-Dart um, danach wieder auf Summe. Das ist die genaueste Erfassung',
+      'Wählbar schon beim Anlegen (Neues Spiel › Eingabe: Summe › „Im Finish pro Dart“, die letzte Wahl wird gemerkt) und im Spiel unter ☰ › Eingabe. Dort auch „Nachfragen: Auf welche Doppel?“ (Standard an; aus = nur Eindeutiges zählt)',
+    ],
+  },
+  {
     version: '1.48.1',
     date: '16.12.2026',
     items: [

@@ -182,12 +182,13 @@ function finalize(m) {
  * doubleDarts: wie viele davon aufs Doppel gingen (für die Checkout-Quote); null = nicht gefragt.
  * Eine offene Aufnahme mit einzelnen Darts wird dabei ersetzt.
  */
-export function enterTotal(match, points, darts = 3, doubleDarts = null, double = null) {
+export function enterTotal(match, points, darts = 3, doubleDarts = null, double = null, doubles = null) {
   const st = derive(match);
   if (st.finished) return null;
   const m = clone(match);
   // double: bei einem Checkout das getroffene Doppel ('D16', 'BULL'), wenn der Spieler es angegeben hat (seit 1.46.0)
-  const turn = { player: st.current, darts: [], total: { points, darts, ...(doubleDarts != null ? { doubleDarts } : {}), ...(double ? { double } : {}) }, closed: true, openedAt: Date.now(), closedAt: Date.now(), ts: Date.now() };
+  // doubles: Doppel je Dart aufs Doppel (in Wurf-Reihenfolge), z. B. ['D20', 'D10'] – berechnet oder erfragt (seit 1.49.0)
+  const turn = { player: st.current, darts: [], total: { points, darts, ...(doubleDarts != null ? { doubleDarts } : {}), ...(double ? { double } : {}), ...(doubles && doubles.length === doubleDarts ? { doubles } : {}) }, closed: true, openedAt: Date.now(), closedAt: Date.now(), ts: Date.now() };
   if (st.openTurnIndex >= 0) m.turns[st.openTurnIndex] = turn;
   else m.turns.push(turn);
   return finalize(m);
@@ -268,7 +269,10 @@ export function throwRows(match) {
         const sure = sameDouble && (!picked || picked === restDouble);
         for (let k = 0; k < used; k++) {
           const last = k === used - 1;
-          const doubleTarget = last && picked ? picked : sure ? restDouble : null;
+          // Seit 1.49.0: Doppel je Dart aufs Doppel (total.doubles, berechnet oder erfragt) – gilt vor der alten Regel
+          const di = Array.isArray(info.total.doubles) && dd ? k - (used - dd) : -1;
+          const listed = di >= 0 ? info.total.doubles[di] || null : null;
+          const doubleTarget = last && picked ? picked : listed || (sure ? restDouble : null);
           rows.push({
             id: `${match.id}:${info.index}:${k}`,
             matchId: match.id,

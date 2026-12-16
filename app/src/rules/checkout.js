@@ -174,6 +174,54 @@ export function doubleDartRange(rest, points, darts = 3) {
 }
 
 /**
+ * Auf welche Doppel gingen die Darts aufs Doppel (Summen-Eingabe)? Ergebnis: Liste möglicher Abfolgen, je Abfolge
+ * ein Doppel pro Dart aufs Doppel, z. B. [['D20', 'D10'], ['D20', 'D20']]. Die Darts aufs Doppel sind die letzten
+ * doubleDarts Darts der Aufnahme (wie in der Wurfliste). finalDouble: beim Checkout das angegebene Doppel des letzten Darts.
+ * Es wird nicht geraten: geliefert werden ALLE rechnerisch möglichen Abfolgen (ein Fehlwurf kann überall landen –
+ * aufs Bull gezielt und in der 10 gelandet). Die üblichen (daneben = 0 oder in die Single-Zahl desselben Feldes,
+ * beim Bull die 25) stehen vorne. Nur bei genau einer Abfolge steht das Doppel fest.
+ * Beispiele: Rest 32, 0 Punkte, 3 aufs Doppel -> [['D16', 'D16', 'D16']] (eindeutig); Rest 60, 20 Punkte, 2 -> D20 → D20 vorne, dazu u. a. Bull → D20.
+ */
+export function doubleSequences(rest, points, darts, doubleDarts, finalDouble = null) {
+  const checkout = points === rest;
+  const typical = new Map();
+  const any = new Map();
+  if (!doubleDarts || doubleDarts > darts || points < 0 || points > rest || (!checkout && rest - points < 2)) return [];
+  let strict = true;
+  const walk = (rem, left, need, seq, plausible) => {
+    const idx = darts - left;                 // Nummer dieses Darts (0 …)
+    const onDouble = idx >= darts - doubleDarts;
+    const fin = isOneDartFinish(rem);
+    // Darts aufs Doppel = genau die letzten doubleDarts, nur bei Ein-Dart-Finish. Ein Dart davor steht normalerweise
+    // nicht auf einem Doppel-Rest – außer man hat bewusst gestellt (z. B. auf 40 erst die 20): das nur, wenn sonst nichts passt
+    if (onDouble ? !fin : fin && strict) return;
+    const target = rem === 50 ? 'BULL' : `D${rem / 2}`;
+    for (const v of ONE_DART) {
+      if (v > need) continue;
+      const lastDart = left === 1;
+      if (lastDart && v !== need) continue;
+      const finishing = checkout && lastDart;
+      if (finishing ? v !== rem : rem - v < 2) continue; // Checkout nur mit dem letzten Dart, sonst kein Überwerfen
+      let ok = plausible;
+      if (onDouble) {
+        if (finishing) { if (finalDouble && target !== finalDouble) continue; }
+        else ok = ok && (v === 0 || v === (rem === 50 ? 25 : rem / 2));
+      }
+      const next = onDouble ? [...seq, target] : seq;
+      if (lastDart) {
+        const key = next.join(' ');
+        any.set(key, next);
+        if (ok) typical.set(key, next);
+      } else walk(rem - v, left - 1, need - v, next, ok);
+    }
+  };
+  walk(rest, darts, points, [], true);
+  if (!any.size) { strict = false; walk(rest, darts, points, [], true); }
+  // Übliche zuerst, dann die übrigen (ohne Doppelte)
+  return [...typical.values(), ...[...any.entries()].filter(([k]) => !typical.has(k)).map(([, v]) => v)];
+}
+
+/**
  * Überworfen: Wie viele Darts können höchstens aufs Doppel gegangen sein? Die einzelnen Darts sind hier nicht
  * bekannt – es zählt nur, wie früh der Rest ein Ein-Dart-Finish gewesen sein kann (3 = sofort, 0 = gar nicht).
  */

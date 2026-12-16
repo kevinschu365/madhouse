@@ -37,6 +37,7 @@ export function render(root, params, nav) {
     starter: 'p0', // 'p0' … 'p5' | 'bull'
     camera: s.cameraEnabled,
     input: s.inputMode || 'total', // Handeingabe: 'dart' | 'board' | 'total' (Summe nur X01)
+    finishDart: !!s.finishDart,     // Summe: im Finish pro Dart (gilt für dieses Spiel, merkt sich die letzte Wahl)
   };
   while (cfg.selected.length < 2) cfg.selected.push(null);
   const body = h('div', { class: 'stack', style: { maxWidth: '560px', margin: '0 auto' } });
@@ -145,6 +146,10 @@ export function render(root, params, nav) {
           dropdown('Wer beginnt?', [...sel.map((id, i) => [`p${i}`, nameOf(id, i)]), ...(cfg.camera && twoPlayers ? [['bull', 'Ausbullen (Kamera)']] : [])], cfg.starter, (v) => { cfg.starter = v; }),
           dropdown('Eingabe', inputOptions, cfg.camera ? 'camera' : input, (v) => { cfg.camera = v === 'camera'; if (!cfg.camera) cfg.input = v; draw(); }),
         ),
+        // Summen-Eingabe bei X01: auf Wunsch im Finish jeden Dart einzeln (genaueste Doppel-Statistik)
+        !cfg.camera && input === 'total' && cfg.mode === 'x01' ? h('div', { class: 'list-item' },
+          h('span', { class: 'name' }, 'Im Finish pro Dart', h('div', { class: 'dim', style: { fontSize: '13px' } }, 'Sobald ein Dart aufs Doppel gehen kann, jeden Dart einzeln eintippen – danach wieder Summe. Gilt für dieses Spiel')),
+          h('button', { class: `chip ${cfg.finishDart ? 'on' : ''}`, onclick: () => { cfg.finishDart = !cfg.finishDart; draw(); } }, cfg.finishDart ? 'An' : 'Aus')) : null,
         h('p', { class: 'dim', style: { margin: '4px 0 0', fontSize: '14px' } },
           cfg.mode === 'cricket' && cfg.cutThroat ? MODE_TEXT.cricketCut : MODE_TEXT[cfg.mode],
           ' Wer das Leg beginnt, wechselt nach jedem Leg.',
@@ -159,7 +164,7 @@ export function render(root, params, nav) {
           unlock(); // iOS: Sprachausgabe durch diesen Tipp freischalten
           updateSettings({
             lastSetup: { ...s.lastSetup, mode: cfg.mode, cutThroat: cfg.cutThroat, startScore: cfg.startScore, lives: cfg.lives, rounds: cfg.rounds, innings: cfg.innings, target: cfg.target, setsBestOf: cfg.setsBestOf, legsBestOf: cfg.legsBestOf, players: sel.slice() },
-            cameraEnabled: cfg.camera, inputMode: cfg.input,
+            cameraEnabled: cfg.camera, inputMode: cfg.input, finishDart: cfg.finishDart,
           });
           const options = {
             x01: { startScore: cfg.startScore, doubleOut: true },
@@ -184,6 +189,7 @@ export function render(root, params, nav) {
             },
             camera: cfg.camera,
             inputMode: input,
+            finishDart: !cfg.camera && input === 'total' && cfg.mode === 'x01' && cfg.finishDart,
           };
           if (cfg.camera) nav.go('calibrate', { mode: 'quickcheck', then: 'game', thenParams: gameParams });
           else nav.go('game', gameParams);
