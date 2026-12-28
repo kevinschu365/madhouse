@@ -4,6 +4,7 @@
 
 import { camera, imageDataToJpeg } from './camera.js';
 import { restoreCalibration, hitAtImage } from './calibration.js';
+import { TipModel } from './tipModel.js';
 import { detectNewDart, downscale, roiMask, changeAmount, stableChange, DEFAULT_PARAMS } from './detector.js';
 import { CamView } from '../ui/camView.js';
 import { h, sheet } from '../ui/dom.js';
@@ -11,7 +12,7 @@ import { beep, say, t as speechText } from '../audio/speech.js';
 import { getSettings } from '../core/settings.js';
 import { dbPut } from '../core/storage.js';
 import { newId } from '../game/match.js';
-import { hitLabel, STANDARD_DIMENSIONS } from '../core/board.js';
+import { hitLabel, hitFromPoint, STANDARD_DIMENSIONS } from '../core/board.js';
 
 // Werte aus der Auswertung an den Testbildern (siehe werkzeuge/ und BERICHT.md)
 export const DETECTION_PARAMS = { ...DEFAULT_PARAMS };
@@ -37,6 +38,14 @@ const LOST_MS = 4000;
 const DARK_LUM = 14;
 const LONG_MOTION_MS = 1500;    // längere UND großflächige Bewegung vor einer Veränderung = Hand, kein Dart
 
+// KI-Modell (Einstellung cameraAi): Mindest-Sicherheit, ab der eine Spitze zählt. Sieht der Bildvergleich
+// eine großflächige Veränderung (Hand), muss sich das Modell deutlich sicherer sein.
+const AI_MIN = 0.2;
+const AI_MIN_OCCLUSION = 0.5;
+const AI_HAND = 0.03;           // „Verdeckung“ gilt nur, wenn sich so viel vom Board geändert hat (Zittern liegt weit darunter, ein Dart meist auch)
+const AI_MOTION_MAX = 0.004;
+const AI_SAME_MM = 8;           // kaum Veränderung und so nah an einem schon gezählten Dart = derselbe Dart
+
 export class CameraGame {
   constructor(opts) {
     this.o = opts;
@@ -61,6 +70,7 @@ export class CameraGame {
   }
 
   async start({ bullOff = false } = {}) {
+    if (getSettings().cameraAi) this.ai = new TipModel();
     this.setStatus('warn', 'Kamera startet …');
     await camera.start();
     const size = camera.size();
@@ -144,6 +154,7 @@ export class CameraGame {
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    if (this.ai) this.ai.stop();
     if (this.view) this.view.stop();
     if (this.cameraEvents) this.cameraEvents();
     if (this.alertTimer) clearInterval(this.alertTimer);
@@ -181,7 +192,7 @@ export class CameraGame {
     if (!getSettings().cameraDebug) { if (this.dbgEl.textContent) this.dbgEl.textContent = ''; return; }
     const fps = camera.fps();
     const d = this.dbg || {};
-    this.dbgEl.textContent = `Kamera ${fps == null ? '?' : fps.toFixed(0)} B/s · Analyse ${tps.toFixed(1)}/s (${this.procMs.toFixed(0)} ms) · Bewegung ${((d.motion || 0) * 1000).toFixed(1)}‰ (Rauschen ${((d.floor || 0) * 1000).toFixed(1)}‰) · ${this.jittery ? 'wackelt' : 'ruhig'} · Änderung ${((d.vsRef || 0) * 1000).toFixed(1)}‰ · ${d.state || ''}${d.last ? ` · zuletzt: ${d.last}` : ''}`;
+    this.dbgEl.textContent = `Kamera ${fps == null ? '?' : fps.toFixed(0)} B/s · Analyse ${tps.toFixed(1)}/s (${this.procMs.toFixed(0)} ms) · Bewegung ${((d.motion || 0) * 1000).toFixed(1)}‰ (Rauschen ${((d.floor || 0) * 1000).toFixed(1)}‰) · ${this.jittery ? 'wackelt' : 'ruhig'} · Änderung ${((d.vsRef || 0) * 1000).toFixed(1)}‰ ${this.ai ? `· KI ${this.ai.ready ? `${this.ai.ms.toFixed(0)} ms` : this.ai.state} ` : ''}· ${d.state || ''}${d.last ? ` · zuletzt: ${d.last}` : ''}`;
   }
 
   // ---------- Hauptschleife ----------
@@ -208,7 +219,9 @@ export class CameraGame {
     this.motionHist.push(motion);
     if (this.motionHist.length > 40) this.motionHist.shift();
     const floor = this.motionHist.length >= 10 ? [...this.motionHist].sort((x, y) => x - y)[Math.floor(this.motionHist.length / 4)] : 0;
-    const motionLimit = Math.max(MOTION_MIN, floor * MOTION_NOISE_X);
+    let motionLimit = Math.max(MOTION_MIN, floor * MOTION_NOISE_X);
+    // Im KI-Modus wächst die Schwelle auch mit unregelmäßigem Zittern mit (oberes Viertel), bleibt aber weit unter einem Dart (ab ca. 10 ‰)
+    if (this.ai && this.motionHist.length >= 10) motionLimit = Math.max(motionLimit, Math.min(AI_MOTION_MAX, [...this.motionHist].sort((x, y) => x - y)[Math.floor(this.motionHist.length * 0.75)] * 1.5));
     this.dbg = { motion, floor, vsRef: this.dbg ? this.dbg.vsRef : 0, state: '', last: this.dbg ? this.dbg.last : '' };
     if (motion > motionLimit) {
       if (this.motionStart == null) { this.motionStart = now; this.motionPeak = 0; }
@@ -248,8 +261,43 @@ export class CameraGame {
       return;
     }
 
+    if (this.aiBusy) return; // das Modell rechnet noch am vorigen Bild
     const res = detectNewDart(this.ref, cur, this.cal, { ...P, shiftTol: this.jittery }, { refSmall: this.refSmall, mask: this.mask });
+    if (this.ai && this.ai.ready) { this.askAi(res, cur, small, vsRef); return; }
+    this.handleResult(res, cur, small, vsRef, now);
+  }
+
+  /** Ergebnis des Bildvergleichs vom KI-Modell prüfen lassen, danach normal weiter. */
+  async askAi(old, cur, small, vsRef) {
+    this.aiBusy = true;
+    const ref = this.ref, motionAt = this.lastMotionAt;
+    let res = old;
+    try { res = this.mergeAi(old, await this.ai.find(ref, cur, this.cal.H), cur, vsRef); }
+    catch (e) { console.warn('KI-Modell', e); }
+    this.aiBusy = false;
+    // Inzwischen Bewegung, neue Referenz oder Spielende: Ergebnis verwerfen, das nächste ruhige Bild zählt
+    if (this.stopped || this.ref !== ref || this.lastMotionAt !== motionAt) return;
+    try { this.handleResult(res, cur, small, vsRef, performance.now()); } catch (e) { console.warn('Erkennung', e); }
+  }
+
+  mergeAi(old, k, cur, vsRef) {
+    if (old.kind === 'occlusion' && vsRef < AI_HAND) old = { ...old, kind: 'none' }; // nur Zittern, keine Hand
+    const dup = vsRef < NOTICE && this.turnDarts.some((d) => d.board && Math.hypot(d.board[0] - k.board[0], d.board[1] - k.board[1]) < AI_SAME_MM);
+    if (dup) return { ...old, kind: 'none', aiConf: k.conf };
+    if (k.conf >= (old.kind === 'occlusion' ? AI_MIN_OCCLUSION : AI_MIN)) {
+      return { ...old, kind: 'dart', tip: k.tip, board: k.board, axis: this.cal.dir.direction(k.board[0], k.board[1]),
+        hit: hitFromPoint(k.board[0], k.board[1], this.cal.dims || STANDARD_DIMENSIONS),
+        confidence: Math.min(1, k.conf * 2), aiConf: k.conf };
+    }
+    // Kein neuer Dart laut Modell. Ein gezogener Dart (Stelle wieder leer) bleibt fürs automatische Weiter wichtig.
+    if (old.kind === 'dart' && !this.isEmptyAt(cur, old.tip, old.axis)) return { ...old, kind: 'none', aiConf: k.conf };
+    return { ...old, aiConf: k.conf };
+  }
+
+  /** Erkennungsergebnis eines ruhigen Bildes auswerten. */
+  handleResult(res, cur, small, vsRef, now) {
     this.dbg.last = res.kind === 'dart' ? `Dart ${hitLabel(res.hit)} (Fläche ${res.area})` : res.kind === 'occlusion' ? 'Verdeckung' : 'kein Dart';
+    if (res.aiConf != null) this.dbg.last += ` (KI ${Math.round(res.aiConf * 100)} %)`;
     if (res.kind !== 'none') this.noneCount = 0;
     if (res.kind === 'occlusion') {
       // Große Veränderung (Hand, Schatten, Licht). Zählt nie als Dart.
@@ -285,7 +333,7 @@ export class CameraGame {
       if (accepts) {
         const before = this.ref;
         this.acceptReference(cur, small);
-        const meta = { tip: res.tip, axis: res.axis, hit: res.hit, before, after: cur, ts: Date.now(), confidence: res.confidence };
+        const meta = { board: res.board, tip: res.tip, axis: res.axis, hit: res.hit, before, after: cur, ts: Date.now(), confidence: res.confidence };
         this.turnDarts.push(meta);
         this.noticeUntil = 0;
         this.updateMarks();

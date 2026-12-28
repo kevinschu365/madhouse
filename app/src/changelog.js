@@ -8,6 +8,14 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.52.0',
+    date: '28.12.2026',
+    items: [
+      '🧪 KI-Erkennung zum Ausprobieren: Ein selbst trainiertes Modell sucht die Dartspitze im Kamerabild. Einschalten unter Einstellungen › Kamera & Geräte-Check › „KI-Erkennung (Test)“. Standardmäßig aus, dann bleibt alles wie bisher',
+      'Beim ersten Mal lädt das Modell ca. 18 MB. Die Kamera-Diagnose zeigt, wie schnell es auf deinem Handy rechnet und wie sicher es sich ist',
+    ],
+  },
+  {
     version: '1.51.1',
     date: '16.12.2026',
     items: [
