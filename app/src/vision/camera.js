@@ -5,6 +5,7 @@
 import { getSettings } from '../core/settings.js';
 
 const MAX_GRAB_WIDTH = 1280;
+export const MAX_ZOOM = 3;
 
 /** Liste der Kameras (Namen erst nach erteilter Erlaubnis sichtbar). */
 export async function listCameras() {
@@ -22,6 +23,21 @@ class Camera {
     this.listeners = new Set();
     this.lastError = null;
     this.watchdog = null;
+    this.crop = { zoom: 1, cx: 0.5, cy: 0.5 }; // Ausschnitt (Zoom); gehört zur Kalibrierung und wird mit ihr gespeichert
+  }
+
+  /** Bildausschnitt setzen: zoom 1–3, Mitte cx/cy als Anteil des ganzen Bildes. Ohne Angabe = ganzes Bild. */
+  setCrop(c) {
+    const zoom = Math.min(MAX_ZOOM, Math.max(1, (c && c.zoom) || 1)), half = 0.5 / zoom;
+    const lim = (v) => Math.min(1 - half, Math.max(half, v == null ? 0.5 : v));
+    this.crop = { zoom, cx: lim(c && c.cx), cy: lim(c && c.cy) };
+  }
+
+  /** Ausschnitt in Videopixeln [x, y, Breite, Höhe]. */
+  cropRect() {
+    const vw = this.video ? this.video.videoWidth : 0, vh = this.video ? this.video.videoHeight : 0;
+    const { zoom, cx, cy } = this.crop, w = vw / zoom, h = vh / zoom;
+    return [cx * vw - w / 2, cy * vh - h / 2, w, h];
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -31,14 +47,14 @@ class Camera {
     return !!(this.stream && this.stream.getVideoTracks().some((t) => t.readyState === 'live'));
   }
 
-  /** Kamera starten (Rückkamera, möglichst 1280x720). */
+  /** Kamera starten (Rückkamera, möglichst 1920x1080, damit beim Zoomen genug Details bleiben). */
   async start() {
     if (this.active) { this.ensurePlaying(); return this.video; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error(window.isSecureContext ? 'Dieser Browser bietet keinen Kamerazugriff.' : 'Kamera geht nur über HTTPS.');
     }
     const deviceId = getSettings().cameraDeviceId;
-    const base = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+    const base = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
     try {
       try {
         this.stream = await navigator.mediaDevices.getUserMedia({
@@ -127,7 +143,7 @@ class Camera {
 
   /** Größe der Bilder, die grab() liefert. */
   size() {
-    const vw = this.video ? this.video.videoWidth : 0, vh = this.video ? this.video.videoHeight : 0;
+    const [, , vw, vh] = this.cropRect();
     if (!vw || !vh) return { width: 0, height: 0 };
     const s = Math.min(1, MAX_GRAB_WIDTH / Math.max(vw, vh));
     return { width: Math.round(vw * s), height: Math.round(vh * s) };
@@ -143,7 +159,7 @@ class Camera {
       this.canvas.height = height;
       this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
     }
-    this.ctx.drawImage(this.video, 0, 0, width, height);
+    this.ctx.drawImage(this.video, ...this.cropRect(), 0, 0, width, height);
     return this.ctx.getImageData(0, 0, width, height);
   }
 }

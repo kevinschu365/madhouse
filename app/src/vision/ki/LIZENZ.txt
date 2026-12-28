@@ -1,4 +1,4 @@
-spitze.onnx – Modell zur Erkennung der Dartspitze, Lizenz CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+spitze-v2.onnx – Modell zur Erkennung der Dartspitze, Lizenz CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
 Trainiert mit dem Datensatz „dartscribe“ von Ercan Akyürek, CC BY-SA 4.0:
 https://huggingface.co/datasets/geforcefan/dartscribe (Bilder entzerrt, zugeschnitten und verändert)
 

@@ -8,6 +8,17 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.53.0',
+    date: '28.12.2026',
+    items: [
+      '🔍 Zoom beim Kalibrieren: mit Regler, Plus/Minus oder zwei Fingern näher ran, mit einem Finger verschieben. Der Ausschnitt gilt danach auch im Spiel',
+      'Die Kamera liefert jetzt mehr Details (Full HD), damit beim Zoomen genug vom Board zu erkennen ist',
+      'Behoben: War vor dem ersten Dart eine Hand im Bild, zählte die Kamera die ganze Aufnahme nichts mehr, obwohl „Bereit“ dastand. Auch nach „Dart zurück“ blieb sie gesperrt',
+      'KI-Erkennung: Ein Dart zählt erst, wenn er in zwei ruhigen Bildern an derselben Stelle steckt. So wird eine Hand am Rand seltener als Dart gezählt',
+      '🧠 Neues, länger trainiertes KI-Modell: findet mehr Darts und hält eine Hand viel seltener für einen Dart. Es lädt beim nächsten Kamera-Spiel mit KI einmal neu (ca. 18 MB)',
+    ],
+  },
+  {
     version: '1.52.0',
     date: '28.12.2026',
     items: [

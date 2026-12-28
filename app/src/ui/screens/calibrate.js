@@ -1,6 +1,6 @@
 // Kalibrierung (5 Punkte antippen) und Schnell-Check vor dem Spiel.
 import { h, toast } from '../dom.js';
-import { camera, imageDataToJpeg } from '../../vision/camera.js';
+import { camera, imageDataToJpeg, MAX_ZOOM } from '../../vision/camera.js';
 import { CamView } from '../camView.js';
 import { CAL_POINTS, boardPointFor, buildCalibration, restoreCalibration, serializeCalibration, shiftCalibration } from '../../vision/calibration.js';
 import { lsGet, lsSet } from '../../core/storage.js';
@@ -36,6 +36,7 @@ export function render(root, params, nav) {
     }
     if (disposed) return;
     const saved = lsGet('calibration', null);
+    if (saved) camera.setCrop(saved.crop);
     const size = camera.size();
     const aspectOk = saved && Math.abs(saved.width / saved.height - size.width / size.height) < 0.02;
     if (mode === 'quickcheck' && saved && aspectOk) quickCheck(restoreCalibration(saved, size.width, size.height));
@@ -90,11 +91,26 @@ export function render(root, params, nav) {
     const aspect = `${size.width} / ${size.height}`;
     view = new CamView({ source: camera.video, frameSize: size, aspect });
     view.start();
+    const label = h('b', { class: 'num', style: { minWidth: '46px', textAlign: 'right' } });
+    const slider = h('input', { type: 'range', min: 1, max: MAX_ZOOM, step: 0.05, 'aria-label': 'Zoom', style: { flex: 1, minWidth: 0 } });
+    const setCrop = (c) => {
+      camera.setCrop(c);
+      view.frameSize = camera.size();
+      slider.value = camera.crop.zoom;
+      label.textContent = `${camera.crop.zoom.toFixed(1).replace('.', ',')}×`;
+    };
+    slider.addEventListener('input', () => setCrop({ ...camera.crop, zoom: +slider.value }));
+    const step = (d) => h('button', { class: 'iconbtn', 'aria-label': d > 0 ? 'Näher' : 'Weiter weg', onclick: () => setCrop({ ...camera.crop, zoom: camera.crop.zoom + d }) }, d > 0 ? '+' : '−');
+    setCrop(camera.crop);
+    attachZoom(view, setCrop);
     body.replaceChildren(
       header('Kalibrierung'),
       h('div', { class: 'card' },
         h('p', { style: { margin: 0 } }, '1. iPhone fest hinstellen, sodass die ganze Scheibe gut zu sehen ist (seitlich/schräg ist ok).'),
         h('p', { class: 'dim', style: { margin: '6px 0 0' } }, 'Tipp: Querformat sperren/halten wie beim Spiel. Keine Darts im Board.')),
+      h('div', { class: 'card' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } }, '🔍', step(-0.2), slider, step(0.2), label),
+        h('p', { class: 'dim', style: { margin: '6px 0 0', fontSize: '14px' } }, 'Zoomen, bis das Board das Bild fast füllt. Mit dem Finger verschieben, etwas Rand rundherum lassen.')),
       view.el,
       h('button', { class: 'btn primary', onclick: () => autoPoints(camera.grab()) }, 'Standbild aufnehmen'),
     );
@@ -163,6 +179,7 @@ export function render(root, params, nav) {
   function save(cal, still) {
     const data = serializeCalibration(cal);
     data.createdAt = Date.now();
+    data.crop = { ...camera.crop };
     data.snapshot = imageDataToJpeg(still, 480, 0.7);
     lsSet('calibration', data);
     document.querySelectorAll('canvas[style*="border-radius: 70px"]').forEach((c) => c.remove());
@@ -233,6 +250,7 @@ export function render(root, params, nav) {
     const save = () => {
       const data = serializeCalibration(cal);
       data.createdAt = Date.now();
+    data.crop = { ...camera.crop };
       data.snapshot = imageDataToJpeg(still, 480, 0.7);
       lsSet('calibration', data);
       loupe.remove();
@@ -257,6 +275,33 @@ export function render(root, params, nav) {
 /** Kleine Scheibe neben der Anweisung, die gelb zeigt, wohin getippt werden soll. */
 function miniBoard(x, y, r) {
   return h('div', { html: boardSvg({ numbers: true, highlight: [{ x, y, r }] }), style: { float: 'right', width: '110px', marginLeft: '10px' } });
+}
+
+/** Kamerabild mit zwei Fingern zoomen, mit einem Finger (oder der Maus) verschieben. */
+function attachZoom(view, setCrop) {
+  const el = view.tapLayer;
+  let start = null;
+  const at = (pts) => ({
+    x: pts.reduce((s, p) => s + p.clientX, 0) / pts.length, y: pts.reduce((s, p) => s + p.clientY, 0) / pts.length,
+    d: pts.length > 1 ? Math.hypot(pts[0].clientX - pts[1].clientX, pts[0].clientY - pts[1].clientY) : 0, crop: { ...camera.crop },
+  });
+  const move = (pts) => {
+    const L = view.layout(), n = at(pts), c = start.crop;
+    if (!L) return;
+    const zoom = Math.min(MAX_ZOOM, Math.max(1, start.d && n.d ? c.zoom * n.d / start.d : c.zoom));
+    setCrop({ zoom, cx: c.cx - (n.x - start.x) / L.w / zoom, cy: c.cy - (n.y - start.y) / L.h / zoom });
+  };
+  const touch = (e) => {
+    const pts = [...e.targetTouches];
+    // Ungezoomt darf ein einzelner Finger weiter die Seite scrollen
+    if (!pts.length || (pts.length === 1 && camera.crop.zoom <= 1.01)) { start = null; return; }
+    e.preventDefault();
+    if (e.type === 'touchmove' && start) move(pts); else start = at(pts);
+  };
+  for (const t of ['touchstart', 'touchmove', 'touchend']) el.addEventListener(t, touch, { passive: false });
+  let mouse = false;
+  el.addEventListener('mousedown', (e) => { mouse = true; start = at([e]); });
+  el.addEventListener('mousemove', (e) => { if (mouse && e.buttons && start) move([e]); else mouse = false; });
 }
 
 /** Lupe beim Antippen: zeigt die Umgebung vergrößert über dem Finger. */

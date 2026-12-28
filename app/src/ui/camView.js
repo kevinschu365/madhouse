@@ -2,6 +2,7 @@
 // Umrechnung zwischen Bildschirm-Tipp und Kamerabild-Pixeln (berücksichtigt Letterboxing).
 import { h } from './dom.js';
 import { gridPolylines } from './boardSvg.js';
+import { camera } from '../vision/camera.js';
 import { applyH } from '../vision/homography.js';
 import { STANDARD_DIMENSIONS } from '../core/board.js';
 
@@ -88,7 +89,8 @@ export class CamView {
     vc.fillStyle = '#000';
     vc.fillRect(0, 0, W, H);
     if (this.source && (this.source.videoWidth || this.source.width)) {
-      vc.drawImage(this.source, L.ox * dpr, L.oy * dpr, L.w * dpr, L.h * dpr);
+      const src = this.source === camera.video ? camera.cropRect() : [0, 0, this.source.width, this.source.height];
+      vc.drawImage(this.source, ...src, L.ox * dpr, L.oy * dpr, L.w * dpr, L.h * dpr);
     }
     const oc = this.overlay.getContext('2d');
     oc.clearRect(0, 0, W, H);

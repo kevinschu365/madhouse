@@ -4,7 +4,7 @@ import { findTip, IN } from './tipWarp.js';
 
 ort.env.wasm.numThreads = 1; // GitHub Pages erlaubt keine geteilten Threads
 ort.env.wasm.wasmPaths = { mjs: new URL('./ki/ort-wasm.js', import.meta.url).href, wasm: new URL('./ki/ort-wasm.wasm', import.meta.url).href };
-const ready = ort.InferenceSession.create(new URL('./ki/spitze.onnx', import.meta.url).href, { executionProviders: ['wasm'] });
+const ready = ort.InferenceSession.create(new URL('./ki/spitze-v2.onnx', import.meta.url).href, { executionProviders: ['wasm'] });
 ready.then(() => postMessage({ ready: true }), (e) => postMessage({ failed: String((e && e.message) || e) }));
 
 onmessage = async ({ data: { id, before, after, H } }) => {

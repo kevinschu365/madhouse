@@ -44,7 +44,10 @@ const AI_MIN = 0.2;
 const AI_MIN_OCCLUSION = 0.5;
 const AI_HAND = 0.03;           // „Verdeckung“ gilt nur, wenn sich so viel vom Board geändert hat (Zittern liegt weit darunter, ein Dart meist auch)
 const AI_MOTION_MAX = 0.004;
+const AI_CONFIRM_MM = 12;       // ein neuer Dart zählt erst, wenn ihn zwei ruhige Bilder nacheinander an derselben Stelle zeigen (Hand am Rand zählte sonst mit)
 const AI_SAME_MM = 8;           // kaum Veränderung und so nah an einem schon gezählten Dart = derselbe Dart
+
+const UNLOCK_MS = 1500;         // Hand weg und alle Darts stecken noch: nach so viel Ruhe wird weitergezählt
 
 export class CameraGame {
   constructor(opts) {
@@ -55,6 +58,7 @@ export class CameraGame {
     this.phase = 'throwing';     // 'throwing' | 'bulloff'
     this.turnDarts = [];         // erkannte Darts der aktuellen Aufnahme {tip, hit, before, after, ts}
     this.sawOcclusion = false;
+    this.unlocked = false;       // Hand war da, ist aber wieder weg und alle Darts stecken noch
     this.lastMotionAt = 0;
     this.motionHist = [];        // letzte Bewegungswerte -> Grundrauschen der Kamera
     this.jitterHist = [];        // 1 = Bild hat gegenüber dem vorigen pixelgenau „gewackelt“
@@ -69,12 +73,20 @@ export class CameraGame {
     window.__madhouseCam = this; // zur Fehlersuche
   }
 
+  /** Eine Hand war im Bild. Stecken schon erkannte Darts, zählt erst mal nichts mehr (vermutlich wird gezogen). */
+  markHand() { this.sawOcclusion = true; this.unlocked = false; }
+
+  /** Zählen gesperrt? Ohne erkannten Dart nie – sonst blockiert eine Hand vor dem ersten Wurf die ganze Aufnahme
+   *  (Kevins Video, 28.12.2026: sechs Darts gesehen, keiner gezählt). */
+  get locked() { return this.sawOcclusion && !this.unlocked && this.turnDarts.length > 0; }
+
   async start({ bullOff = false } = {}) {
     if (getSettings().cameraAi) this.ai = new TipModel();
     this.setStatus('warn', 'Kamera startet …');
     await camera.start();
-    const size = camera.size();
     const saved = this.o.calibration;
+    camera.setCrop(saved.crop);
+    const size = camera.size();
     if (Math.abs(saved.width / saved.height - size.width / size.height) > 0.02) {
       this.setStatus('bad', 'Bildformat anders als bei der Kalibrierung – bitte neu kalibrieren.');
       throw new Error('Kalibrierung passt nicht zum Bildformat');
@@ -254,6 +266,8 @@ export class CameraGame {
     const vsRef = stableChange(this.refSmall, small, this.mask, P.minThresh);
     this.dbg.vsRef = vsRef;
     this.dbg.state = vsRef < NOCHANGE ? 'ruhig' : 'prüfe';
+    if (this.locked && !this.occlusionSince && vsRef < NOTICE && now - this.lastMotionAt > UNLOCK_MS
+      && this.turnDarts.every((d) => !this.isEmptyAt(cur, d.tip, d.axis))) this.unlocked = true;
     if (vsRef < NOCHANGE) {
       this.noneCount = 0;
       this.checkBoardEmpty(cur, small);
@@ -277,6 +291,12 @@ export class CameraGame {
     this.aiBusy = false;
     // Inzwischen Bewegung, neue Referenz oder Spielende: Ergebnis verwerfen, das nächste ruhige Bild zählt
     if (this.stopped || this.ref !== ref || this.lastMotionAt !== motionAt) return;
+    if (res.kind === 'dart' && res.aiConf >= AI_MIN && !this.isEmptyAt(cur, res.tip, res.axis)) {
+      const c = this.candidate;
+      this.candidate = { ref, board: res.board };
+      if (!c || c.ref !== ref || Math.hypot(c.board[0] - res.board[0], c.board[1] - res.board[1]) > AI_CONFIRM_MM) return;
+    }
+    this.candidate = null;
     try { this.handleResult(res, cur, small, vsRef, performance.now()); } catch (e) { console.warn('Erkennung', e); }
   }
 
@@ -301,7 +321,7 @@ export class CameraGame {
     if (res.kind !== 'none') this.noneCount = 0;
     if (res.kind === 'occlusion') {
       // Große Veränderung (Hand, Schatten, Licht). Zählt nie als Dart.
-      this.sawOcclusion = true;
+      this.markHand();
       this.setStatus('warn', 'Hand/Verdeckung erkannt – zählt nicht');
       // Vielleicht ist die Hand schon weg und das Board leer (Vergleich mit dem leeren Board)
       this.checkBoardEmpty(cur, small);
@@ -314,7 +334,7 @@ export class CameraGame {
     if (res.kind === 'dart') {
       if (this.isEmptyAt(cur, res.tip, res.axis)) {
         // Ein Dart wurde herausgezogen (Stelle sieht wieder aus wie das leere Board)
-        this.sawOcclusion = true;
+        this.markHand();
         this.acceptReference(cur, small);
         this.checkBoardEmpty(cur, small);
         return;
@@ -322,16 +342,17 @@ export class CameraGame {
       if (this.lastMotionDur > LONG_MOTION_MS && this.lastMotionPeak > HAND_PEAK) {
         // Lange und großflächige Bewegung vor dem ruhigen Bild = eher Hand/Person als ein geworfener Dart.
         // (Nur die Dauer reicht nicht: Bildrauschen oder ein vorbeigehender Schatten am Rand dauern auch lange.)
-        this.sawOcclusion = true;
+        this.markHand();
         this.acceptReference(cur, small);
         this.setStatus('warn', 'Lange Bewegung – nicht als Dart gezählt (bei Bedarf von Hand eintragen)');
         return;
       }
       if (this.phase === 'bulloff') { this.onBullDart(res, cur, small); return; }
       const st = this.o.session.state;
-      const accepts = !st.finished && !(st.openTurnIndex >= 0 && st.turnEval.closed) && !this.sawOcclusion;
+      const accepts = !st.finished && !(st.openTurnIndex >= 0 && st.turnEval.closed) && !this.locked;
       if (accepts) {
         const before = this.ref;
+        if (!this.turnDarts.length) this.sawOcclusion = false; // Hand vor dem ersten Dart ist erledigt
         this.acceptReference(cur, small);
         const meta = { board: res.board, tip: res.tip, axis: res.axis, hit: res.hit, before, after: cur, ts: Date.now(), confidence: res.confidence };
         this.turnDarts.push(meta);
@@ -416,6 +437,7 @@ export class CameraGame {
     const dartsGone = !!cur && this.turnDarts.length > 0 && this.sawOcclusion && this.turnDarts.every((d) => this.isEmptyAt(cur, d.tip, d.axis));
     this.turnDarts = [];
     this.sawOcclusion = false;
+    this.unlocked = false;
     this.advancing = false;
     if (cur) {
       const small = downscale(cur, this.params.procWidth);
@@ -540,7 +562,7 @@ export class CameraGame {
     if (this.phase === 'bulloff') return;
     if (this.noticeUntil && performance.now() < this.noticeUntil) return;
     const st = this.o.session.state;
-    if (this.turnDarts.length && (this.sawOcclusion || (st.openTurnIndex >= 0 && st.turnEval.closed))) this.setStatus('ok', 'Darts ziehen – Board wird überwacht');
+    if (this.turnDarts.length && (this.locked || (st.openTurnIndex >= 0 && st.turnEval.closed))) this.setStatus('ok', 'Darts ziehen – Board wird überwacht');
     else this.setStatus('ok', 'Bereit');
   }
 
