@@ -5,6 +5,7 @@
 import { camera, imageDataToJpeg } from './camera.js';
 import { restoreCalibration, hitAtImage } from './calibration.js';
 import { TipModel } from './tipModel.js';
+import { trackBoard, hasMoved, shiftImage } from './track.js';
 import { detectNewDart, downscale, roiMask, changeAmount, stableChange, DEFAULT_PARAMS } from './detector.js';
 import { CamView } from '../ui/camView.js';
 import { h, sheet } from '../ui/dom.js';
@@ -46,6 +47,9 @@ const AI_HAND = 0.03;           // „Verdeckung“ gilt nur, wenn sich so viel 
 const AI_MOTION_MAX = 0.004;
 const AI_CONFIRM_MM = 12;       // ein neuer Dart zählt erst, wenn ihn zwei ruhige Bilder nacheinander an derselben Stelle zeigen (Hand am Rand zählte sonst mit)
 const AI_SAME_MM = 8;           // kaum Veränderung und so nah an einem schon gezählten Dart = derselbe Dart
+
+const TRACK_CHANGE = 0.04;      // so viel vom Board anders: nachsehen, ob die Kamera verrutscht ist (ein Dart ändert höchstens ca. 0,015)
+const TRACK_EVERY_MS = 1500;    // höchstens so oft suchen (kostet ca. 0,2 s)
 
 const UNLOCK_MS = 1500;         // Hand weg und alle Darts stecken noch: nach so viel Ruhe wird weitergezählt
 
@@ -130,15 +134,51 @@ export class CameraGame {
   async prepareReferences() {
     const cur = await this.waitFrame();
     const P = this.params;
+    // Seit dem Kalibrieren verrutscht (z. B. durch Tippen aufs Handy)? Raster gleich passend schieben.
+    const t = trackBoard(cur, this.cal);
+    if (hasMoved(t)) this.cal = t.cal;
     this.ref = cur;
     this.refSmall = downscale(cur, P.procWidth);
     this.cleanRef = cur;
     this.cleanSmall = this.refSmall;
-    const dims = this.cal.dims || STANDARD_DIMENSIONS;
-    this.mask = roiMask(this.cal, this.refSmall.w, this.refSmall.h, this.refSmall.f, dims.doubleOuter * P.roiRadius);
-    this.boardMask = roiMask(this.cal, this.refSmall.w, this.refSmall.h, this.refSmall.f, dims.doubleOuter * 1.02);
+    this.makeMasks();
     this.prevSmall = this.refSmall;
-    this.snapSmall = await this.loadSnapshot();
+    this.snapSmall = t.found ? this.refSmall : await this.loadSnapshot();
+  }
+
+  makeMasks() {
+    const r = (this.cal.dims || STANDARD_DIMENSIONS).doubleOuter, { w, h: hh, f } = this.refSmall;
+    this.mask = roiMask(this.cal, w, hh, f, r * this.params.roiRadius);
+    this.boardMask = roiMask(this.cal, w, hh, f, r * 1.02);
+  }
+
+  /** Board im Bild suchen und bei verrutschter Kamera alles mitverschieben. Liefert 'weg' | 'da' | 'verschoben' | null (zu früh). */
+  realign(cur, small, now) {
+    if (this.lastTrack && now - this.lastTrack < TRACK_EVERY_MS) return null;
+    this.lastTrack = now;
+    const t = trackBoard(cur, this.cal);
+    if (!t.found) return 'weg';
+    if (!hasMoved(t)) return 'da';
+    this.cal = t.cal;
+    if (this.showGrid) this.view.setCalibration(this.cal);
+    // Vergleichsbilder und schon erkannte Darts wandern mit; ein gleichzeitig gesteckter Dart fällt so beim nächsten Bild noch auf
+    this.ref = shiftImage(this.ref, t.dx, t.dy, cur);
+    this.refSmall = downscale(this.ref, this.params.procWidth);
+    this.cleanRef = shiftImage(this.cleanRef, t.dx, t.dy, cur);
+    this.cleanSmall = downscale(this.cleanRef, this.params.procWidth);
+    this.cleanLoose = true;
+    const move = (d) => { d.tip = [d.tip[0] + t.dx, d.tip[1] + t.dy]; };
+    this.turnDarts.forEach(move);
+    if (this.bull) this.bull.results.forEach(move);
+    this.makeMasks();
+    this.snapSmall = small;
+    this.candidate = null;
+    this.occlusionSince = null;
+    this.updateMarks();
+    if (this.dbg) this.dbg.last = `Kamera verrutscht (${Math.round(t.dx)}/${Math.round(t.dy)})`;
+    this.setStatus('ok', 'Kamera verrutscht – Raster nachgezogen');
+    this.noticeUntil = now + 2500;
+    return 'verschoben';
   }
 
   async waitFrame() {
@@ -247,7 +287,14 @@ export class CameraGame {
       const vis = changeAmount(this.snapSmall, small, this.boardMask, 40);
       if (vis > BOARD_LOST_FRAC) {
         if (!this.visBadSince) this.visBadSince = now;
-        if (now - this.visBadSince > LOST_MS) this.markLost('Board nicht mehr im Bild – Kamera verschoben?');
+        const still = now - this.lastMotionAt > STABLE_MS && now - this.visBadSince > 900;
+        const found = still ? this.realign(cur, small, now) : null;
+        if (found === 'da' || found === 'verschoben') {
+          // Board ist da, nur verrutscht oder anders belichtet: keine Warnung
+          this.snapSmall = small;
+          this.visBadSince = null;
+          if (this.lostReason && !this.lostReason.startsWith('Kamera-Signal')) this.clearLost();
+        } else if (now - this.visBadSince > LOST_MS) this.markLost('Board nicht mehr im Bild – Kamera verschoben?');
       } else {
         this.visBadSince = null;
         if (this.lostReason && !this.lostReason.startsWith('Kamera-Signal')) this.clearLost();
@@ -274,6 +321,8 @@ export class CameraGame {
       this.idleStatus();
       return;
     }
+
+    if (vsRef > TRACK_CHANGE && this.realign(cur, small, now) === 'verschoben') return;
 
     if (this.aiBusy) return; // das Modell rechnet noch am vorigen Bild
     const res = detectNewDart(this.ref, cur, this.cal, { ...P, shiftTol: this.jittery }, { refSmall: this.refSmall, mask: this.mask });
@@ -390,6 +439,8 @@ export class CameraGame {
     // Entlang des Dart-Schafts (von der Spitze Richtung Flight) prüfen, ob dort noch etwas ist
     const a = this.cleanRef.data, b = cur.data, W = cur.width, H = cur.height;
     const [ux, uy] = axis, nx = -uy, ny = ux;
+    // Verschobenes Vergleichsbild (Kamera verrutscht) passt nur auf den Pixel genau: Nachbarpixel mitprüfen
+    const near = this.cleanLoose ? [0, 4, -4, W * 4, -W * 4, W * 4 + 4, W * 4 - 4, 4 - W * 4, -4 - W * 4] : [0];
     // Je Schritt entlang der Achse das Maximum quer zur Achse (±6 px, der Schaft ist dünn
     // und die Achse nicht ganz genau). Leer, wenn kaum ein Schritt deutlich abweicht.
     let on = 0, n = 0;
@@ -399,13 +450,22 @@ export class CameraGame {
         const x = Math.round(tip[0] + ux * t + nx * s), y = Math.round(tip[1] + uy * t + ny * s);
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
         const o = (y * W + x) * 4;
-        const d = Math.max(Math.abs(a[o] - b[o]), Math.abs(a[o + 1] - b[o + 1]), Math.abs(a[o + 2] - b[o + 2]));
+        let d = 255;
+        for (const k of near) {
+          const p = o + k;
+          if (p >= 0 && p < a.length) d = Math.min(d, Math.max(Math.abs(a[p] - b[o]), Math.abs(a[p + 1] - b[o + 1]), Math.abs(a[p + 2] - b[o + 2])));
+        }
         if (d > m) m = d;
       }
       n++;
       if (m > LOCAL_EMPTY + 6) on++;
     }
     return n > 0 && on / n < 0.25;
+  }
+
+  /** Anteil des Boards, der anders aussieht als das leere Board. */
+  cleanChange(small) {
+    return (this.cleanLoose ? stableChange : changeAmount)(this.cleanSmall, small, this.boardMask, this.params.minThresh);
   }
 
   /** Nach dem Ziehen: sind alle erkannten Darts weg? -> automatisch weiter. */
@@ -415,7 +475,7 @@ export class CameraGame {
     const st = this.o.session.state;
     if (st.openTurnIndex < 0) return;
     const allGone = this.turnDarts.every((d) => this.isEmptyAt(cur, d.tip, d.axis));
-    const global = changeAmount(this.cleanSmall, small, this.boardMask, this.params.minThresh);
+    const global = this.cleanChange(small);
     const now = performance.now();
     if (!allGone) this.allGoneSince = null;
     else if (!this.allGoneSince) this.allGoneSince = now;
@@ -442,9 +502,10 @@ export class CameraGame {
     if (cur) {
       const small = downscale(cur, this.params.procWidth);
       this.acceptReference(cur, small);
-      if (dartsGone || changeAmount(this.cleanSmall, small, this.boardMask, this.params.minThresh) < 0.003) {
+      if (dartsGone || this.cleanChange(small) < 0.003) {
         this.cleanRef = cur;
         this.cleanSmall = small;
+        this.cleanLoose = false;
       }
     }
     this.updateMarks();

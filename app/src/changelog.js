@@ -8,6 +8,15 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.53.1',
+    date: '28.12.2026',
+    items: [
+      '🎯 Verrutscht das Handy nach dem Kalibrieren ein Stück, zieht die App das Raster jetzt selbst nach. Vorher zählte sie dadurch falsche Felder (T20 statt T5)',
+      'Behoben: „Board nicht mehr im Bild“ blinkte dauernd, obwohl das Board zu sehen war. Die Warnung kommt nur noch, wenn die App das Board wirklich nicht findet',
+      'Schärferes Standbild beim Kalibrieren: Die App wartet nach dem Tippen kurz und nimmt das schärfste von mehreren Bildern',
+    ],
+  },
+  {
     version: '1.53.0',
     date: '28.12.2026',
     items: [

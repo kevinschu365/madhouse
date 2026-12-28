@@ -4,7 +4,7 @@
 // Eine neue Version wird beim Installieren vollständig und frisch vom Server geholt (am Browser-Cache vorbei);
 // sobald sie aktiv ist, lädt die App einmal neu (src/app.js).
 // Bei jeder Veröffentlichung VERSION erhöhen und neue Dateien in FILES eintragen.
-const VERSION = 'madhouse-v1.53.0';
+const VERSION = 'madhouse-v1.53.1';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest', './anleitung.html', './anleitung.pdf',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg',
@@ -19,7 +19,7 @@ const FILES = [
   './src/ui/boardSvg.js', './src/ui/camView.js', './src/ui/dom.js', './src/ui/matchDetail.js', './src/ui/chart.js',
   './src/ui/screens/calibrate.js', './src/ui/screens/game.js', './src/ui/screens/home.js', './src/ui/screens/players.js',
   './src/ui/screens/settings.js', './src/ui/screens/setup.js', './src/ui/screens/stats.js', './src/ui/screens/training.js', './src/ui/screens/help.js', './src/ui/screens/tournament.js', './src/ui/screens/board.js', './src/ui/screens/live.js', './src/ui/screens/watch.js', './src/ui/screens/records.js', './src/ui/screens/milestones.js', './src/ui/screens/dartwissen.js', './src/data/dartwissen.js', './src/ui/statsData.js', './src/ui/qr.js', './src/ui/qrScan.js', './src/ui/handover.js', './src/vision/qrRead.js',
-  './src/vision/align.js', './src/vision/calibration.js', './src/vision/camera.js', './src/vision/cameraGame.js',
+  './src/vision/track.js', './src/vision/calibration.js', './src/vision/camera.js', './src/vision/cameraGame.js',
   './src/vision/detector.js', './src/vision/homography.js', './src/vision/refine.js', './src/vision/autocal.js',
   // KI-Erkennung (Test): Modell und Laufzeit in ./src/vision/ki/ (18 MB) absichtlich nicht hier – laden erst beim Einschalten
   './src/vision/tipModel.js', './src/vision/tipWorker.js', './src/vision/tipWarp.js',

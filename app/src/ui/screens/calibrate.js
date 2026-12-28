@@ -2,10 +2,10 @@
 import { h, toast } from '../dom.js';
 import { camera, imageDataToJpeg, MAX_ZOOM } from '../../vision/camera.js';
 import { CamView } from '../camView.js';
-import { CAL_POINTS, boardPointFor, buildCalibration, restoreCalibration, serializeCalibration, shiftCalibration } from '../../vision/calibration.js';
+import { CAL_POINTS, boardPointFor, buildCalibration, restoreCalibration, serializeCalibration } from '../../vision/calibration.js';
 import { lsGet, lsSet } from '../../core/storage.js';
 import { STANDARD_DIMENSIONS } from '../../core/board.js';
-import { estimateShift } from '../../vision/align.js';
+import { trackBoard, hasMoved, sharpness } from '../../vision/track.js';
 import { refineImagePoints } from '../../vision/refine.js';
 import { autoCalibrate } from '../../vision/autocal.js';
 import { boardSvg } from '../boardSvg.js';
@@ -53,6 +53,16 @@ export function render(root, params, nav) {
     view.setCalibration(cal);
     view.start();
     let current = cal;
+    const follow = () => {
+      const img = camera.grab();
+      if (!img) return null;
+      const t = trackBoard(img, current);
+      if (hasMoved(t)) { current = t.cal; view.setCalibration(current); }
+      return t;
+    };
+    // Leicht verrutscht seit dem letzten Mal? Raster gleich passend schieben
+    const mine = view;
+    setTimeout(() => { if (!disposed && view === mine) { try { follow(); } catch (e) { console.warn(e); } } }, 700);
     body.replaceChildren(
       header('Kamera-Check'),
       h('p', {}, 'Passt das grüne Raster auf die Drähte der Scheibe? Bitte vorher alle Darts aus dem Board ziehen.'),
@@ -69,15 +79,10 @@ export function render(root, params, nav) {
       }, 'Passt – los geht’s'),
       h('button', {
         class: 'btn',
-        onclick: async () => {
-          const saved = lsGet('calibration', null);
-          if (!saved || !saved.snapshot) { toast('Kein Referenzbild gespeichert – bitte neu kalibrieren.'); return; }
-          const shift = await estimateShift(saved.snapshot, camera.grab());
-          if (!shift) { toast('Automatisches Ausrichten nicht möglich – bitte neu kalibrieren.'); return; }
-          if (Math.hypot(shift.dx, shift.dy) > 0.15 * size.width) { toast('Kamera stark verschoben – bitte neu kalibrieren.'); return; }
-          current = shiftCalibration(current, shift.dx, shift.dy);
-          view.setCalibration(current);
-          toast(`Raster um ${Math.round(shift.dx)} / ${Math.round(shift.dy)} Pixel verschoben. Passt es jetzt?`, 3500);
+        onclick: () => {
+          const t = follow();
+          if (!t || !t.found) toast('Board nicht gefunden – bitte neu kalibrieren.');
+          else toast(hasMoved(t) ? `Raster um ${Math.round(t.dx)} / ${Math.round(t.dy)} Pixel verschoben. Passt es jetzt?` : 'Raster sitzt schon so gut wie möglich.', 3500);
         },
       }, 'Automatisch nachführen (kleine Verschiebung)'),
       h('button', { class: 'btn', onclick: () => { view.stop(); fullCalibration(); } }, 'Neu kalibrieren'),
@@ -112,8 +117,28 @@ export function render(root, params, nav) {
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } }, '🔍', step(-0.2), slider, step(0.2), label),
         h('p', { class: 'dim', style: { margin: '6px 0 0', fontSize: '14px' } }, 'Zoomen, bis das Board das Bild fast füllt. Mit dem Finger verschieben, etwas Rand rundherum lassen.')),
       view.el,
-      h('button', { class: 'btn primary', onclick: () => autoPoints(camera.grab()) }, 'Standbild aufnehmen'),
+      h('button', { class: 'btn primary', onclick: takeStill }, 'Standbild aufnehmen'),
     );
+  }
+
+  /** Der Tipp auf den Knopf bewegt das Handy: kurz warten, mehrere Bilder holen und das schärfste nehmen. */
+  async function takeStill(e) {
+    const btn = e.currentTarget, mine = view;
+    btn.disabled = true;
+    btn.textContent = 'Kurz nicht berühren …';
+    let best = null, bestS = -1;
+    const crop = JSON.stringify(camera.crop);
+    await new Promise((r) => setTimeout(r, 500));
+    for (let i = 0; i < 8; i++) {
+      if (disposed || view !== mine) return;
+      const img = camera.grab(), s = img ? sharpness(img) : -1;
+      if (s > bestS) { best = img; bestS = s; }
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    if (disposed || view !== mine) return;
+    if (JSON.stringify(camera.crop) !== crop) best = camera.grab(); // währenddessen gezoomt
+    if (!best) { btn.disabled = false; btn.textContent = 'Standbild aufnehmen'; }
+    autoPoints(best);
   }
 
   // ---------- Schnelle Kalibrierung: 2 Tipps, Rest automatisch ----------
