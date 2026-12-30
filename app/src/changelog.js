@@ -8,6 +8,18 @@ import { lsGet, lsSet } from './core/storage.js';
 
 export const CHANGELOG = [
   {
+    version: '1.54.0',
+    date: '30.12.2026',
+    items: [
+      '📷 Das Kamerabild zeigt nur noch das Board, fast quadratisch und nicht mehr bildschirmfüllend. Dafür bitte einmal neu kalibrieren, die App fragt von selbst',
+      '🎯 Genauer kalibriert: Das Raster richtet sich zuletzt an den roten und grünen Feldern der Ringe aus. Vorher lag es oft 1–3 mm daneben',
+      'Schärferes Bild vom Board: Durch den engeren Ausschnitt sieht die Kamera-Erkennung mehr Details',
+      'Darts im Bull: Ist die KI allein unsicher, zählt der Dart jetzt, wenn auch der Bildvergleich ihn dort sieht',
+      'Behoben: „↶ Dart“, „↶ Aufn.“ und „No Score“ lagen auf dem iPhone über „Double“, „Triple“ und „Eingabe einklappen“',
+      'Nach „↶ Dart“ zählt die Kamera einen noch steckenden Dart nicht noch einmal',
+    ],
+  },
+  {
     version: '1.53.1',
     date: '28.12.2026',
     items: [

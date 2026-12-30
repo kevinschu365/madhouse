@@ -33,19 +33,20 @@ export function buildCalibration({ boardPoints, imagePoints, width, height, dims
 
 export function finishCalibration(cal) {
   const Hinv = invertH(cal.H);
-  const dir = dartDirectionModel(cal.H, cal.width, cal.height);
+  const dir = dartDirectionModel(cal.H, cal.width, cal.height, undefined, cal.lens);
   return { ...cal, Hinv, dir };
 }
 
 /** Gespeicherte (JSON-)Kalibrierung wieder nutzbar machen, ggf. auf andere Bildgröße skaliert. */
 export function restoreCalibration(saved, width = saved.width, height = saved.height) {
-  let H = saved.H;
+  let H = saved.H, { lens } = saved;
   if (width !== saved.width || height !== saved.height) {
     const sx = width / saved.width, sy = height / saved.height;
     H = [H[0] * sx, H[1] * sx, H[2] * sx, H[3] * sy, H[4] * sy, H[5] * sy, H[6], H[7], H[8]];
+    if (lens) lens = { x: lens.x * sx, y: lens.y * sy, long: lens.long * sx };
   }
   // Immer die aktuellen Ringmaße verwenden (die Kalibrierpunkte liegen am äußeren Doppeldraht, der gleich bleibt)
-  return finishCalibration({ ...saved, H, width, height, dims: STANDARD_DIMENSIONS });
+  return finishCalibration({ ...saved, H, lens, width, height, dims: STANDARD_DIMENSIONS });
 }
 
 /** Nur die speicherbaren Teile (ohne Funktionen). */

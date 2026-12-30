@@ -4,9 +4,11 @@
 // 3. Ellipse robust einpassen.
 // 4. Aus Ellipse + Bull-Position die perspektivische Abbildung berechnen, Drehung aus dem 20er-Tipp.
 // 5. Mit dem Kanten-Feinabgleich (refine.js) nachschärfen.
+// 6. An den Rot/Grün-Wechseln der Ringe genau ausrichten (polish.js).
 
 import { multiplyH, invertH, applyH, solveHomography } from './homography.js';
 import { refineImagePoints, edgeScoreH } from './refine.js';
+import { polishByColor } from './polish.js';
 import { STANDARD_DIMENSIONS } from '../core/board.js';
 
 const WORK_W = 640;
@@ -262,6 +264,8 @@ export function autoCalibrate(img, bullTapRaw, twentyTap, calBoardPoints, dims =
   }
   if (!best) return null;
   best.H = solveHomography(calBoardPoints, best.imagePoints);
+  const H = polishByColor(img, best.H, dims);
+  if (H) { best.H = H; best.imagePoints = calBoardPoints.map(([x, y]) => applyH(H, x, y)); }
   return best;
 }
 

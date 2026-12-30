@@ -162,7 +162,7 @@ export function render(root, params, nav) {
   const placeActions = () => (landscape.matches ? left : right).appendChild(actions);
   placeActions();
   landscape.addEventListener?.('change', placeActions);
-  const screen = h('div', { class: `game${cricket ? ' is-cricket' : ''}${training ? ' is-training' : ''}${party ? ' is-party' : ''}` },
+  const screen = h('div', { class: `game${cricket ? ' is-cricket' : ''}${training ? ' is-training' : ''}${party ? ' is-party' : ''}${useCamera ? ' is-cam' : ''}` },
     h('div', { class: 'bar' },
       h('button', { class: 'iconbtn', onclick: openMenu, 'aria-label': 'Menü' }, '☰'),
       infoEl,
@@ -185,7 +185,7 @@ export function render(root, params, nav) {
     if (selected && selected.turnIndex === turnIndex && selected.dartIndex === i) selected = null;
     else selected = { turnIndex, dartIndex: i };
     if (selected && useCamera) {
-      if (!padOpen) { padOpen = true; drawPad(); }
+      if (!padOpen) { padOpen = true; drawPad(); showPad(); }
       toast('Richtiges Feld antippen: im Kamerabild, auf der Scheibe oder im Zahlenfeld.');
     }
     draw();
@@ -213,11 +213,16 @@ export function render(root, params, nav) {
     drawPad();
   }
 
+  /** Mit Kamera ist die Seite länger als der Bildschirm: zu den Tasten scrollen, damit die untere Leiste keine verdeckt. */
+  function showPad() {
+    if (useCamera) window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+
   function drawPad() {
     padEl.replaceChildren();
     if (cricketEl) cricketEl.dataset.mult = mult; // Tabelle zeigt Double/Triple an
     if (!padOpen) {
-      padEl.appendChild(h('button', { class: 'btn ghost', onclick: () => { padOpen = true; drawPad(); } }, '⌨ Korrektur / Eingabe'));
+      padEl.appendChild(h('button', { class: 'btn ghost', onclick: () => { padOpen = true; drawPad(); showPad(); } }, '⌨ Korrektur / Eingabe'));
       return;
     }
     if (useCamera) padEl.appendChild(h('button', { class: 'btn ghost', style: { minHeight: '40px', fontSize: '15px' }, onclick: () => { padOpen = false; selected = null; drawPad(); draw(); } }, 'Eingabe einklappen'));
@@ -1347,6 +1352,7 @@ export function render(root, params, nav) {
     session.match.inputMode = inputMode;
     baseInput = inputMode;
     camPanel.replaceChildren();
+    screen.classList.remove('is-cam');
     alertEl.classList.add('hidden');
     statusEl.classList.add('hidden'); // Statuszeile nur für die Kamera
     padOpen = true;

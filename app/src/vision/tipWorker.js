@@ -7,10 +7,10 @@ ort.env.wasm.wasmPaths = { mjs: new URL('./ki/ort-wasm.js', import.meta.url).hre
 const ready = ort.InferenceSession.create(new URL('./ki/spitze-v2.onnx', import.meta.url).href, { executionProviders: ['wasm'] });
 ready.then(() => postMessage({ ready: true }), (e) => postMessage({ failed: String((e && e.message) || e) }));
 
-onmessage = async ({ data: { id, before, after, H } }) => {
+onmessage = async ({ data: { id, before, after, H, lens } }) => {
   try {
     const s = await ready, t = performance.now();
-    const r = await findTip(before, after, H, async (x) => (await s.run({ bild: new ort.Tensor('float32', x, [1, 6, IN, IN]) })).waerme.data);
+    const r = await findTip(before, after, H, async (x) => (await s.run({ bild: new ort.Tensor('float32', x, [1, 6, IN, IN]) })).waerme.data, lens);
     postMessage({ id, res: { ...r, ms: performance.now() - t } });
   } catch (e) { postMessage({ id, error: String((e && e.message) || e) }); }
 };

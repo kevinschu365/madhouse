@@ -33,12 +33,12 @@ export class TipModel {
   }
 
   /** Neue Dartspitze suchen -> { board, tip, conf, ms } */
-  find(before, after, H) {
+  find(before, after, H, lens) {
     return new Promise((resolve, reject) => {
       const id = ++this.nr;
       this.jobs.set(id, { resolve, reject });
       const pick = (i) => ({ width: i.width, height: i.height, data: i.data });
-      this.worker.postMessage({ id, before: pick(before), after: pick(after), H });
+      this.worker.postMessage({ id, before: pick(before), after: pick(after), H, lens });
     });
   }
 

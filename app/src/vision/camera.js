@@ -6,6 +6,7 @@ import { getSettings } from '../core/settings.js';
 
 const MAX_GRAB_WIDTH = 1280;
 export const MAX_ZOOM = 3;
+const BOX = 1.1; // Ausschnitt „square“: lange Seite höchstens 1,1-mal so lang wie die kurze
 
 /** Liste der Kameras (Namen erst nach erteilter Erlaubnis sichtbar). */
 export async function listCameras() {
@@ -26,17 +27,34 @@ class Camera {
     this.crop = { zoom: 1, cx: 0.5, cy: 0.5 }; // Ausschnitt (Zoom); gehört zur Kalibrierung und wird mit ihr gespeichert
   }
 
-  /** Bildausschnitt setzen: zoom 1–3, Mitte cx/cy als Anteil des ganzen Bildes. Ohne Angabe = ganzes Bild. */
+  /** Bildausschnitt setzen: zoom 1–3, Mitte cx/cy als Anteil des ganzen Bildes. Ohne Angabe = ganzes Bild.
+   *  square: nur ein fast quadratischer Kasten statt des ganzen Hoch-/Querformats (alte Kalibrierungen haben das nicht). */
   setCrop(c) {
-    const zoom = Math.min(MAX_ZOOM, Math.max(1, (c && c.zoom) || 1)), half = 0.5 / zoom;
-    const lim = (v) => Math.min(1 - half, Math.max(half, v == null ? 0.5 : v));
-    this.crop = { zoom, cx: lim(c && c.cx), cy: lim(c && c.cy) };
+    const zoom = Math.min(MAX_ZOOM, Math.max(1, (c && c.zoom) || 1)), square = !!(c && c.square);
+    this.crop = { zoom, cx: 0.5, cy: 0.5, square };
+    const [fw, fh] = this.cropShare();
+    const lim = (v, half) => Math.min(1 - half, Math.max(half, v == null ? 0.5 : v));
+    this.crop.cx = lim(c && c.cx, fw / 2);
+    this.crop.cy = lim(c && c.cy, fh / 2);
+  }
+
+  /** Anteil des ganzen Bildes, den der Ausschnitt zeigt [Breite, Höhe]. */
+  cropShare() {
+    const vw = this.video ? this.video.videoWidth : 0, vh = this.video ? this.video.videoHeight : 0, { zoom, square } = this.crop;
+    const s = Math.min(vw, vh) * BOX;
+    return square && vw && vh ? [Math.min(1, s / vw) / zoom, Math.min(1, s / vh) / zoom] : [1 / zoom, 1 / zoom];
+  }
+
+  /** Lage des ganzen Kamerabildes zum Ausschnitt, in Pixeln von grab(): optische Mitte und lange Seite. */
+  lens() {
+    const [x, y, w] = this.cropRect(), vw = this.video.videoWidth, vh = this.video.videoHeight, s = this.size().width / w;
+    return { x: (vw / 2 - x) * s, y: (vh / 2 - y) * s, long: Math.max(vw, vh) * s };
   }
 
   /** Ausschnitt in Videopixeln [x, y, Breite, Höhe]. */
   cropRect() {
     const vw = this.video ? this.video.videoWidth : 0, vh = this.video ? this.video.videoHeight : 0;
-    const { zoom, cx, cy } = this.crop, w = vw / zoom, h = vh / zoom;
+    const { cx, cy } = this.crop, [fw, fh] = this.cropShare(), w = vw * fw, h = vh * fh;
     return [cx * vw - w / 2, cy * vh - h / 2, w, h];
   }
 

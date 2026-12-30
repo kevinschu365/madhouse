@@ -82,8 +82,9 @@ function solveLinear(A, b) {
  * Annahme: Bildmitte = optische Achse, quadratische Pixel. Brennweite wird aus H geschätzt.
  * Liefert eine Funktion (bx, by) -> [dx, dy] (Einheitsvektor im Bild, vom Einstich zum Flight).
  */
-export function dartDirectionModel(H, width, height, fallbackFocal) {
-  const cx = width / 2, cy = height / 2;
+export function dartDirectionModel(H, width, height, fallbackFocal, lens) {
+  // Beim Ausschnitt liegt die optische Mitte der Kamera nicht in der Bildmitte
+  const cx = lens ? lens.x : width / 2, cy = lens ? lens.y : height / 2;
   // H relativ zur Bildmitte
   const T = [1, 0, -cx, 0, 1, -cy, 0, 0, 1];
   const Hc = multiplyH(T, H);
@@ -96,7 +97,7 @@ export function dartDirectionModel(H, width, height, fallbackFocal) {
   if (Math.abs(den2) > 1e-12) f2.push((h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2) / den2);
   f2 = f2.filter((v) => v > 0 && Number.isFinite(v));
   let f = f2.length ? Math.sqrt(f2.reduce((a, b) => a + b, 0) / f2.length) : 0;
-  const fb = fallbackFocal || 0.8 * Math.max(width, height);
+  const fb = fallbackFocal || 0.8 * (lens ? lens.long : Math.max(width, height));
   if (!(f > 0.3 * fb && f < 3 * fb)) f = fb;
   const r1 = [h1[0] / f, h1[1] / f, h1[2]];
   const r2 = [h2[0] / f, h2[1] / f, h2[2]];

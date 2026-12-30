@@ -114,6 +114,13 @@ label.field > span { display: block; color: var(--text-dim); font-size: 14px; ma
 .actions .btn { white-space: nowrap; padding: 8px; font-size: 17px; }
 .actions .btn.next { white-space: normal; line-height: 1.1; }
 .btn.next { font-size: 24px; min-height: 64px; }
+/* Mit Kamera passt nicht immer alles auf den Schirm: Seite wird länger statt sich zu überdecken, die Knopfleiste bleibt unten stehen */
+@media (orientation: portrait) {
+  .game.is-cam { height: auto; min-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 20px); }
+  .game.is-cam .pad { flex: 0 0 auto; }
+  .game.is-cam .campanel { flex: 1 0 auto; }
+  .game.is-cam .actions { position: sticky; bottom: 0; z-index: 5; background: var(--bg); padding: 6px 0 calc(var(--safe-bottom) + 6px); margin-bottom: calc(-12px - var(--safe-bottom)); }
+}
 .btn.next.noscore { background: var(--danger); color: #fff; }
 .spacer { flex: 1; }
 

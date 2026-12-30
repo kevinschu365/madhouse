@@ -2,6 +2,7 @@
 // wird das Segmentraster im aktuellen Bild wiedergefunden. Kevins Video, 28.12.2026: 18 Pixel = 15 mm daneben,
 // dadurch T20 statt T5 und dauernd die Meldung „Board nicht mehr im Bild“.
 import { edgeScoreH, refineImagePoints } from './refine.js';
+import { polishByColor } from './polish.js';
 import { shiftCalibration, finishCalibration, boardToImage } from './calibration.js';
 import { solveHomography } from './homography.js';
 import { STANDARD_DIMENSIONS } from '../core/board.js';
@@ -48,6 +49,11 @@ export function trackBoard(img, cal, { refine = true } = {}) {
   if (refine && cal.boardPoints && out.imagePoints && out.imagePoints.length === cal.boardPoints.length) {
     const r = refineImagePoints(img, cal.boardPoints, out.imagePoints, dims, { maxShift: 4, step: 1, iters: 250 });
     if (r.improved) out = finishCalibration({ ...out, H: solveHomography(cal.boardPoints, r.imagePoints), imagePoints: r.imagePoints });
+  }
+  if (refine) {
+    // Auch hier zuletzt nach den Ringfarben ausrichten, sonst zieht das Nachführen das Raster wieder auf die Schatten der Drähte
+    const H = polishByColor(img, out.H, dims);
+    if (H) out = finishCalibration({ ...out, H, imagePoints: cal.boardPoints ? cal.boardPoints.map(([x, y]) => boardToImage({ H }, x, y)) : out.imagePoints });
   }
   const a = boardToImage(cal, 0, 0), b = boardToImage(out, 0, 0);
   return { found: true, peak, gain, dx: b[0] - a[0], dy: b[1] - a[1], cal: out };

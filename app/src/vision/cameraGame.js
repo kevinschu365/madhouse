@@ -5,6 +5,7 @@
 import { camera, imageDataToJpeg } from './camera.js';
 import { restoreCalibration, hitAtImage } from './calibration.js';
 import { TipModel } from './tipModel.js';
+import { combine } from './tipWarp.js';
 import { trackBoard, hasMoved, shiftImage } from './track.js';
 import { detectNewDart, downscale, roiMask, changeAmount, stableChange, DEFAULT_PARAMS } from './detector.js';
 import { CamView } from '../ui/camView.js';
@@ -60,6 +61,7 @@ export class CameraGame {
     this.stopped = false;
     this.timer = null;
     this.phase = 'throwing';     // 'throwing' | 'bulloff'
+    this.undone = [];            // zurückgenommene Darts, die noch stecken (nicht noch einmal zählen)
     this.turnDarts = [];         // erkannte Darts der aktuellen Aufnahme {tip, hit, before, after, ts}
     this.sawOcclusion = false;
     this.unlocked = false;       // Hand war da, ist aber wieder weg und alle Darts stecken noch
@@ -110,10 +112,10 @@ export class CameraGame {
     this.big = false;
     const ratio = size.width / size.height;
     const applySize = () => {
-      const maxH = this.big ? '70dvh' : '28dvh';
+      const maxH = this.big ? '44dvh' : '28dvh';
       Object.assign(this.view.el.style, { maxHeight: maxH, width: `min(100%, calc(${maxH} * ${ratio.toFixed(4)}))`, margin: '0 auto' });
     };
-    const sizeBtn = h('button', { class: 'iconbtn', style: btnStyle('48px'), onclick: (e) => { e.stopPropagation(); this.big = !this.big; applySize(); } }, '⤢');
+    const sizeBtn = h('button', { class: 'iconbtn', style: btnStyle('48px'), onclick: (e) => { e.stopPropagation(); this.big = !this.big; applySize(); if (this.big) window.scrollTo(0, document.documentElement.scrollHeight); } }, '⤢');
     applySize();
     this.view.el.append(gridBtn, sizeBtn);
     this.dbgEl = h('div', { class: 'dim num', style: { fontSize: '12px', textAlign: 'center', minHeight: '0' } });
@@ -335,7 +337,7 @@ export class CameraGame {
     this.aiBusy = true;
     const ref = this.ref, motionAt = this.lastMotionAt;
     let res = old;
-    try { res = this.mergeAi(old, await this.ai.find(ref, cur, this.cal.H), cur, vsRef); }
+    try { res = this.mergeAi(old, await this.ai.find(ref, cur, this.cal.H, this.cal.lens), cur, vsRef); }
     catch (e) { console.warn('KI-Modell', e); }
     this.aiBusy = false;
     // Inzwischen Bewegung, neue Referenz oder Spielende: Ergebnis verwerfen, das nächste ruhige Bild zählt
@@ -351,7 +353,8 @@ export class CameraGame {
 
   mergeAi(old, k, cur, vsRef) {
     if (old.kind === 'occlusion' && vsRef < AI_HAND) old = { ...old, kind: 'none' }; // nur Zittern, keine Hand
-    const dup = vsRef < NOTICE && this.turnDarts.some((d) => d.board && Math.hypot(d.board[0] - k.board[0], d.board[1] - k.board[1]) < AI_SAME_MM);
+    k = combine(old, k, AI_MIN); // unsicher, aber der Bildvergleich zeigt auf dieselbe Stelle
+    const dup = vsRef < NOTICE && [...this.turnDarts, ...this.undone].some((d) => d.board && Math.hypot(d.board[0] - k.board[0], d.board[1] - k.board[1]) < AI_SAME_MM);
     if (dup) return { ...old, kind: 'none', aiConf: k.conf };
     if (k.conf >= (old.kind === 'occlusion' ? AI_MIN_OCCLUSION : AI_MIN)) {
       return { ...old, kind: 'dart', tip: k.tip, board: k.board, axis: this.cal.dir.direction(k.board[0], k.board[1]),
@@ -496,6 +499,7 @@ export class CameraGame {
     // Alle erkannten Darts sind lokal weg -> Board gilt als leer, auch wenn sich das Licht verändert hat
     const dartsGone = !!cur && this.turnDarts.length > 0 && this.sawOcclusion && this.turnDarts.every((d) => this.isEmptyAt(cur, d.tip, d.axis));
     this.turnDarts = [];
+    this.undone = [];
     this.sawOcclusion = false;
     this.unlocked = false;
     this.advancing = false;
@@ -515,6 +519,7 @@ export class CameraGame {
     if (type === 'undo') {
       // Erkannte Darts, die nicht mehr in der Aufnahme stehen, aus der Anzeige nehmen
       const n = this.o.session.state.turnDarts.length;
+      if (this.turnDarts.length > n) this.undone.push(...this.turnDarts.slice(n));
       if (this.turnDarts.length > n) this.turnDarts = this.turnDarts.slice(0, n);
       this.updateMarks();
     }

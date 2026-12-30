@@ -5,6 +5,8 @@ import { CamView } from '../camView.js';
 import { CAL_POINTS, boardPointFor, buildCalibration, restoreCalibration, serializeCalibration } from '../../vision/calibration.js';
 import { lsGet, lsSet } from '../../core/storage.js';
 import { STANDARD_DIMENSIONS } from '../../core/board.js';
+import { polishByColor } from '../../vision/polish.js';
+import { solveHomography, applyH } from '../../vision/homography.js';
 import { trackBoard, hasMoved, sharpness } from '../../vision/track.js';
 import { refineImagePoints } from '../../vision/refine.js';
 import { autoCalibrate } from '../../vision/autocal.js';
@@ -36,7 +38,13 @@ export function render(root, params, nav) {
     }
     if (disposed) return;
     const saved = lsGet('calibration', null);
-    if (saved) camera.setCrop(saved.crop);
+    camera.setCrop({ ...(saved && saved.crop), square: true });
+    if (mode === 'quickcheck' && saved && !(saved.crop && saved.crop.square)) {
+      toast('Neu: Das Kamerabild zeigt nur noch das Board. Dafür bitte einmal neu kalibrieren.', 5000);
+      camera.setCrop({ square: true });
+      fullCalibration();
+      return;
+    }
     const size = camera.size();
     const aspectOk = saved && Math.abs(saved.width / saved.height - size.width / size.height) < 0.02;
     if (mode === 'quickcheck' && saved && aspectOk) quickCheck(restoreCalibration(saved, size.width, size.height));
@@ -50,6 +58,7 @@ export function render(root, params, nav) {
   function quickCheck(cal) {
     const size = camera.size();
     view = new CamView({ source: camera.video, frameSize: size, aspect: `${size.width} / ${size.height}` });
+    boxed(view, size);
     view.setCalibration(cal);
     view.start();
     let current = cal;
@@ -95,6 +104,7 @@ export function render(root, params, nav) {
     const size = camera.size();
     const aspect = `${size.width} / ${size.height}`;
     view = new CamView({ source: camera.video, frameSize: size, aspect });
+    boxed(view, size);
     view.start();
     const label = h('b', { class: 'num', style: { minWidth: '46px', textAlign: 'right' } });
     const slider = h('input', { type: 'range', min: 1, max: MAX_ZOOM, step: 0.05, 'aria-label': 'Zoom', style: { flex: 1, minWidth: 0 } });
@@ -115,7 +125,7 @@ export function render(root, params, nav) {
         h('p', { class: 'dim', style: { margin: '6px 0 0' } }, 'Tipp: Querformat sperren/halten wie beim Spiel. Keine Darts im Board.')),
       h('div', { class: 'card' },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } }, '🔍', step(-0.2), slider, step(0.2), label),
-        h('p', { class: 'dim', style: { margin: '6px 0 0', fontSize: '14px' } }, 'Zoomen, bis das Board das Bild fast füllt. Mit dem Finger verschieben, etwas Rand rundherum lassen.')),
+        h('p', { class: 'dim', style: { margin: '6px 0 0', fontSize: '14px' } }, 'Zoomen, bis das Board das Bild fast füllt. Mit dem Finger im Bild verschieben, etwas Rand rundherum lassen.')),
       view.el,
       h('button', { class: 'btn primary', onclick: takeStill }, 'Standbild aufnehmen'),
     );
@@ -156,6 +166,7 @@ export function render(root, params, nav) {
     document.body.appendChild(loupe);
     cleanupFns.push(() => loupe.remove());
     view = new CamView({ source: stillCanvas, frameSize: size, aspect: `${size.width} / ${size.height}` });
+    boxed(view, size);
     const boardPts = CAL_POINTS.map((c) => boardPointFor(c, STANDARD_DIMENSIONS));
 
     const run = () => {
@@ -172,7 +183,7 @@ export function render(root, params, nav) {
           update();
           return;
         }
-        cal = buildCalibration({ boardPoints: boardPts, imagePoints: res.imagePoints, width: size.width, height: size.height, dims: STANDARD_DIMENSIONS });
+        cal = buildCalibration({ boardPoints: boardPts, imagePoints: res.imagePoints, width: size.width, height: size.height, dims: STANDARD_DIMENSIONS, extra: { lens: camera.lens() } });
         update();
       }, 30);
     };
@@ -232,6 +243,7 @@ export function render(root, params, nav) {
       update();
     };
     view = new CamView({ source: stillCanvas, frameSize: size, aspect: `${size.width} / ${size.height}` });
+    boxed(view, size);
     attachLoupe(view, stillCanvas, loupe, setPoint);
 
     let refined = null;      // automatisch verfeinerte Punkte
@@ -245,11 +257,18 @@ export function render(root, params, nav) {
         const key = JSON.stringify(points);
         if (key !== refinedFor) {
           refinedFor = key;
-          try { refined = refineImagePoints(still, boardPts, points, STANDARD_DIMENSIONS); } catch (e) { refined = null; }
+          try {
+            refined = refineImagePoints(still, boardPts, points, STANDARD_DIMENSIONS);
+            const H = polishByColor(still, solveHomography(boardPts, refined.imagePoints));
+            if (H) {
+              const imagePoints = boardPts.map(([x, y]) => applyH(H, x, y));
+              refined = { ...refined, imagePoints, improved: true, moved: Math.max(...imagePoints.map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]))) };
+            }
+          } catch (e) { refined = null; }
         }
         const pts = useRefined && refined && refined.improved ? refined.imagePoints : points;
         try {
-          cal = buildCalibration({ boardPoints: boardPts, imagePoints: pts, width: size.width, height: size.height, dims: STANDARD_DIMENSIONS });
+          cal = buildCalibration({ boardPoints: boardPts, imagePoints: pts, width: size.width, height: size.height, dims: STANDARD_DIMENSIONS, extra: { lens: camera.lens() } });
         } catch (e) { toast(e.message); }
       }
       view.setCalibration(cal);
@@ -297,6 +316,11 @@ export function render(root, params, nav) {
   };
 }
 
+/** Kamerabild nicht über den ganzen Bildschirm: daneben bleibt Platz zum Scrollen, die Knöpfe bleiben sichtbar. */
+function boxed(view, size) {
+  Object.assign(view.el.style, { width: `min(92%, calc(42dvh * ${(size.width / size.height).toFixed(4)}))`, margin: '0 auto', flex: 'none' });
+}
+
 /** Kleine Scheibe neben der Anweisung, die gelb zeigt, wohin getippt werden soll. */
 function miniBoard(x, y, r) {
   return h('div', { html: boardSvg({ numbers: true, highlight: [{ x, y, r }] }), style: { float: 'right', width: '110px', marginLeft: '10px' } });
@@ -314,12 +338,12 @@ function attachZoom(view, setCrop) {
     const L = view.layout(), n = at(pts), c = start.crop;
     if (!L) return;
     const zoom = Math.min(MAX_ZOOM, Math.max(1, start.d && n.d ? c.zoom * n.d / start.d : c.zoom));
-    setCrop({ zoom, cx: c.cx - (n.x - start.x) / L.w / zoom, cy: c.cy - (n.y - start.y) / L.h / zoom });
+    const [fw, fh] = camera.cropShare();
+    setCrop({ ...c, zoom, cx: c.cx - (n.x - start.x) / L.w * fw, cy: c.cy - (n.y - start.y) / L.h * fh });
   };
   const touch = (e) => {
     const pts = [...e.targetTouches];
-    // Ungezoomt darf ein einzelner Finger weiter die Seite scrollen
-    if (!pts.length || (pts.length === 1 && camera.crop.zoom <= 1.01)) { start = null; return; }
+    if (!pts.length) { start = null; return; }
     e.preventDefault();
     if (e.type === 'touchmove' && start) move(pts); else start = at(pts);
   };
